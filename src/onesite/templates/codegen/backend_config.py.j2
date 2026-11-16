@@ -4,6 +4,7 @@ from pydantic import field_validator
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 class Settings(BaseSettings):
+    {% set licensing_enabled = (config.get('license') or {}).get('enabled', false) %}
     PROJECT_NAME: str = "{{ config.project_name }}"
     API_V1_STR: str = "/api/v1"
     SECRET_KEY: str = "{{ config.secret_key }}"
@@ -22,6 +23,10 @@ class Settings(BaseSettings):
     PRIVATE_UPLOAD_DIR: str = "private_uploads"
     PRIVATE_UPLOAD_MAX_BYTES: int = 20 * 1024 * 1024
     TIMEZONE: str = "{{ config.get('extra', {}).get('TIMEZONE', 'Asia/Shanghai') }}"
+    {% if licensing_enabled %}
+    LICENSE_FILE: str = "license.json"
+    LICENSE_MACHINE_ID_FILE: str = "/etc/machine-id"
+    {% endif %}
 
     # Optional external RTSP-to-HLS gateway; OneSite does not manage MediaMTX.
     RTSP_PREVIEW_ENABLED: bool = {{ "True" if config.get('video_stream', {}).get('rtsp', {}).get('enabled', False) else "False" }}
@@ -63,7 +68,7 @@ class Settings(BaseSettings):
     {% if config.extra %}
     # Custom extra config from site_config.json
     {% for key, value in config.extra.items() %}
-    {% if key != "TIMEZONE" and (key != "CAPABILITY_SECRET_KEY" or not config.get('_capability_kinds')) %}
+    {% if key != "TIMEZONE" and (key != "CAPABILITY_SECRET_KEY" or not config.get('_capability_kinds')) and (not licensing_enabled or key not in ('LICENSE_FILE', 'LICENSE_MACHINE_ID_FILE')) %}
     {{ key }}: {% if value is string %}str{% elif value is integer %}int{% elif value is float %}float{% elif value is boolean %}bool{% else %}Any{% endif %} = {% if value is boolean %}{{ value | string | capitalize }}{% else %}{{ value | tojson }}{% endif %}
     {% endif %}
     {% endfor %}

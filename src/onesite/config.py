@@ -17,6 +17,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_serializer, model_valid
 
 from onesite_runtime.tools import BaseTool
 from onesite_runtime.tasks import BaseScheduledTask
+from onesite_runtime.licensing import Identifier, load_public_key
 
 
 Role = Literal["user", "admin", "developer"]
@@ -767,6 +768,27 @@ class ScheduleConfig(_StrictConfigModel):
         return self
 
 
+class LicenseConfig(_StrictConfigModel):
+    """Trusted public keys and product ID for offline deployment licensing."""
+
+    model_config = ConfigDict(strict=True, hide_input_in_errors=True)
+
+    enabled: bool = True
+    product_id: Identifier | None = None
+    public_keys: dict[Identifier, str] = Field(default_factory=dict)
+
+    @model_validator(mode="after")
+    def validate_public_keys(self) -> "LicenseConfig":
+        if self.enabled and (not self.product_id or not self.public_keys):
+            raise ValueError("Enabled licensing requires product_id and public_keys.")
+        for key_id, pem in self.public_keys.items():
+            try:
+                load_public_key(pem)
+            except ValueError as exc:
+                raise ValueError(f"Invalid public key {key_id!r}: {exc}") from exc
+        return self
+
+
 class SiteConfig(_ConfigModel):
     """The root configuration object exported by a project's ``site_config.py``."""
 
@@ -795,6 +817,7 @@ class SiteConfig(_ConfigModel):
         ]
     )
     desktop: DesktopConfig = Field(default_factory=DesktopConfig)
+    license: LicenseConfig | None = None
     navigation: list[NavigationItem] | None = None
     custom_features: list[CustomFeature] = Field(default_factory=list)
     plugins: list[str] = Field(default_factory=list)

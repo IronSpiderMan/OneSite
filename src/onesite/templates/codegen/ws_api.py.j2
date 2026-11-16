@@ -1,5 +1,5 @@
 from typing import Optional
-from fastapi import APIRouter, WebSocket, WebSocketDisconnect, Depends, Query
+from fastapi import APIRouter, WebSocket, Depends, Query
 from app.core import db
 from app.core.ws import manager, ws_auth
 from sqlmodel.ext.asyncio.session import AsyncSession
@@ -37,9 +37,8 @@ async def websocket_endpoint(
 
         while True:
             await websocket.receive_text()
-    except WebSocketDisconnect:
-        if user:
-            manager.disconnect(user.id, websocket)
     except Exception:
+        pass
+    finally:
         if user:
             manager.disconnect(user.id, websocket)

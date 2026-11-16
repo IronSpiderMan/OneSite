@@ -55,7 +55,9 @@ def _generate_staged_code() -> None:
     phase_model_tables.phase_generate_timeseries_artifacts(cwd, backend_path)
 
     # Phase 2.5 — Sync model files (copies generated + user models to backend)
-    phase_sync_models.phase_sync_models(cwd, backend_path)
+    phase_sync_models.phase_sync_models(
+        cwd, backend_path, licensing_enabled=(site_config.get("license") or {}).get("enabled", False)
+    )
 
     # Phase 2.75 — Add generated plugin models after stale mirror files have
     # been removed, while still allowing project-owned models to override them.

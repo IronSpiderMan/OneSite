@@ -16,7 +16,7 @@ _ONESITE_ROOT = Path(__file__).resolve().parent.parent.parent
 _ONESITE_RUNTIME_ROOT = _ONESITE_ROOT.parent / "onesite_runtime"
 
 
-def phase_sync_models(cwd: Path, backend_path: Path) -> None:
+def phase_sync_models(cwd: Path, backend_path: Path, *, licensing_enabled: bool = False) -> None:
     """Mirror source and built-in models into the generated backend.
 
     ``backend/app/models`` is generated output, not a second model source.
@@ -37,6 +37,14 @@ def phase_sync_models(cwd: Path, backend_path: Path) -> None:
         _ONESITE_RUNTIME_ROOT / "__init__.py",
         backend_path / "app" / "core" / "action_runtime.py",
     )
+    if licensing_enabled:
+        # Project models can import the quota API during introspection.
+        core = backend_path / "app" / "core"
+        copy_file_with_status(_ONESITE_RUNTIME_ROOT / "licensing.py", core / "license_format.py")
+        copy_file_with_status(
+            _ONESITE_ROOT / "templates" / "codegen" / "backend_licensing.py",
+            core / "licensing.py",
+        )
 
     source_models = (
         {

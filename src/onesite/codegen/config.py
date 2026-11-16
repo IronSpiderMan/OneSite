@@ -9,7 +9,7 @@ from urllib.parse import urlparse
 
 from pydantic import TypeAdapter, ValidationError
 
-from onesite.config import CustomFeature
+from onesite.config import CustomFeature, LicenseConfig
 
 
 class SiteConfigError(ValueError):
@@ -883,6 +883,14 @@ def load_site_config(cwd: Path) -> Dict[str, Any]:
             raise SiteConfigError(
                 f"{json_config_path} must contain a JSON object at its top level."
             )
+        if config.get("license") is not None:
+            try:
+                license_config = LicenseConfig.model_validate(config["license"])
+            except ValidationError as exc:
+                raise SiteConfigError(
+                    f"Invalid license configuration in {json_config_path.name}: {exc}"
+                ) from exc
+            config["license"] = license_config.model_dump(exclude_none=True)
         return config
     if likely_misnamed_python_config.exists():
         raise SiteConfigError(

@@ -8,6 +8,7 @@ import subprocess
 from pathlib import Path
 from rich.console import Console
 
+from .license_cli import app as license_app
 from .project_paths import get_project_paths
 
 # Add current path to sys.path so we can import modules from the generated project
@@ -24,6 +25,7 @@ app = typer.Typer(
     context_settings={"allow_extra_args": True, "ignore_unknown_options": True}
 )
 console = Console()
+app.add_typer(license_app, name="license")
 
 
 def _webui_script() -> Path:

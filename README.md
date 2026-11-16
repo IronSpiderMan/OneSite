@@ -1594,6 +1594,61 @@ Roles are `user`, `admin`, `developer` (in ascending hierarchy). A model permiss
 - Docker/Podman images and generated Compose configuration
 - Optional time-series/TimescaleDB flows
 
+## Offline deployment licensing
+
+On the signing machine A, run `site license keygen` in a private directory.
+The command prompts for a password and writes `license-signing-private.pem`
+and `license-signing-public.pem`. Keep the encrypted private key on A and
+provide the public PEM to the project developer.
+
+Enable licensing in the project's `site_config.py`, then run `site sync`.
+
+```python
+from pathlib import Path
+from onesite.config import LicenseConfig, SiteConfig
+
+config = SiteConfig(
+    license=LicenseConfig(
+        product_id="com.example.industrial-platform",
+        public_keys={
+            "primary": Path(__file__).with_name("license-signing-public.pem").read_text(),
+        },
+    ),
+)
+```
+
+Run the request command directly on the target Linux host B so it uses the
+host's `/etc/machine-id`.
+
+```bash
+site license request --product-id com.example.industrial-platform
+```
+
+Transfer `license-request.json` to A and sign it with the configured key ID.
+
+```bash
+site license issue --request license-request.json \
+  --private-key license-signing-private.pem --key-id primary \
+  --issued-to "Customer A" --expires-at 2027-11-16T00:00:00Z \
+  --limit device.max_count=100 --limit connector.max_count=20
+```
+
+For Compose deployments, run `site build` and put the resulting `license.json`
+in `deploy/license/` on B. The generated Compose file mounts that directory
+and the host's machine ID read-only. For a direct Linux deployment, set
+`LICENSE_FILE` to the installed file's absolute path. The backend validates
+the license before starting business services and stops serving new requests
+if the authorization expires or the installed file changes or disappears.
+Replace the file and restart the backend to activate a renewal. A host with
+a different machine ID needs a new request. Cloned systems must have distinct
+machine IDs for machine binding to distinguish them.
+
+Use `from app.core.licensing import require_limit` in project model hooks or
+services. For example, `require_limit("device.max_count")` returns the signed
+integer or raises if the claim is missing. The project owns the counting
+rules and enforces them in its write transactions. `feature_enabled(name)`
+reads a flag set with `site license issue --feature name=true`.
+
 ## Container deployment
 
 After syncing a project, build and start it:

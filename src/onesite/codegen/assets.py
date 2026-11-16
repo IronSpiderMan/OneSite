@@ -79,6 +79,8 @@ def _sync_integration_requirements(
         if site_config.get(integration)
         for dependency in integration_dependencies
     ]
+    if (site_config.get("license") or {}).get("enabled"):
+        dependencies.append("cryptography")
     from .capabilities import CAPABILITIES
 
     for kind in site_config.get("_capability_kinds", []):

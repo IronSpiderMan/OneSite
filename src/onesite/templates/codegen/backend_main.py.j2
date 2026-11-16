@@ -16,6 +16,10 @@ from app.core.db import init_db
 from app.core.error_handlers import register_error_handlers
 from app.initial_data import init_data
 from app.resources import destroy_resources, init_resources
+{% set licensing_enabled = (config.get('license') or {}).get('enabled', false) %}
+{% if licensing_enabled %}
+from app.core.licensing import LicenseMiddleware, licensed_lifespan
+{% endif %}
 {% if config.tracking_enabled %}
 from app.core.operation_tracking import OperationTrackingMiddleware
 {% endif %}
@@ -199,11 +203,24 @@ async def lifespan(app: FastAPI):
             await kafka_manager.stop()
             {% endif %}
 
+{% if licensing_enabled %}
+@asynccontextmanager
+async def application_lifespan(app: FastAPI):
+    async with licensed_lifespan(
+        lifespan(app),
+        license_file=Path(settings.LICENSE_FILE),
+        machine_id_file=Path(settings.LICENSE_MACHINE_ID_FILE),
+        product_id={{ config.license.product_id | tojson }},
+        public_keys={{ config.license.public_keys | tojson }},
+    ):
+        yield
+
+{% endif %}
 app = FastAPI(
     title=settings.PROJECT_NAME,
     openapi_url=f"{settings.API_V1_STR}/openapi.json",
     docs_url=None,
-    lifespan=lifespan
+    lifespan={{ 'application_lifespan' if licensing_enabled else 'lifespan' }}
 )
 
 register_error_handlers(app)
@@ -211,6 +228,9 @@ register_docs(app)
 
 {% if config.tracking_enabled %}
 app.add_middleware(OperationTrackingMiddleware)
+{% endif %}
+{% if licensing_enabled %}
+app.add_middleware(LicenseMiddleware)
 {% endif %}
 
 # Set all CORS enabled origins

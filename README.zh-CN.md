@@ -884,6 +884,54 @@ Tools；Windows 需安装 Rust MSVC 工具链、Microsoft C++ Build Tools 和
 WebView2。产物位于
 `generated/frontend/src-tauri/target/release/bundle/`。
 
+### 离线部署授权
+
+在设备 A 的私有目录运行 `site license keygen`。输入并确认口令后，命令会生成
+`license-signing-private.pem` 和 `license-signing-public.pem`。加密私钥由 A 保存，
+公钥交给项目开发者。在 `site_config.py` 的现有 `SiteConfig` 中加入 `license`
+配置，再执行 `site sync`。
+
+```python
+from pathlib import Path
+from onesite.config import LicenseConfig, SiteConfig
+
+config = SiteConfig(
+    license=LicenseConfig(
+        product_id="com.example.industrial-platform",
+        public_keys={
+            "primary": Path(__file__).with_name("license-signing-public.pem").read_text(),
+        },
+    ),
+)
+```
+
+直接在目标服务器 B 的 Linux 宿主机上执行申请命令，读取宿主机的 `/etc/machine-id`。
+
+```bash
+site license request --product-id com.example.industrial-platform
+```
+
+把 `license-request.json` 交给 A，用项目配置中对应的 `key_id` 签发。
+
+```bash
+site license issue --request license-request.json \
+  --private-key license-signing-private.pem --key-id primary \
+  --issued-to "客户甲" --expires-at 2027-11-16T00:00:00Z \
+  --limit device.max_count=100 --limit connector.max_count=20
+```
+
+Compose 部署执行 `site build` 后，将签发的 `license.json` 放到 B 的
+`deploy/license/`。生成的 Compose 会只读挂载该目录和宿主机的 `machine-id`。
+直接在 Linux 上运行后端时，使用 `LICENSE_FILE` 指定授权文件的绝对路径。
+后端通过授权校验才启动业务服务。授权到期、文件被替换或删除时，后端停止接收新请求。
+续期时替换文件并重启后端。更换 `machine-id` 后需要重新申请和签发。使用整机镜像部署时，
+每台服务器需要各自的 `machine-id`。
+
+项目可在模型钩子或服务中通过 `from app.core.licensing import require_limit` 读取限额。
+`require_limit("device.max_count")` 返回签名中的整数，额度缺失时报错。开发者负责确定计数
+口径并在写入事务中执行。`feature_enabled(name)` 读取通过
+`site license issue --feature name=true` 签发的开关。
+
 ### 容器部署
 
 ```bash
