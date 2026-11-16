@@ -130,6 +130,21 @@ def test_inline_relation_metadata_and_standalone_flag():
     assert models["InlineC"].standalone is False
 
 
+def test_foreign_key_and_many_to_many_can_share_a_target():
+    models = _models()
+    parent = models["InlineA"]
+    parent["page_edit"] = True
+    foreign_key = next(fk for fk in models["InlineB"].foreign_keys if fk.name == "region_id")
+    parent.foreign_keys.append(foreign_key)
+
+    for page in ("list", "create", "detail"):
+        source = _template(f"frontend_page_{page}.tsx.j2").render(model=parent)
+        assert source.count("import { getInlineCs") == 1
+    assert "const [region_idRelatedData, setRegionIdRelatedData]" in source
+    assert "setRegionIdRelatedData(res);" in source
+    assert "setInlineCData(result.items);" in source
+
+
 def test_inline_schema_and_crud_are_generated_as_valid_python():
     a = _models()["InlineA"]
     schema = _template("schema.py.j2").render(model=a)

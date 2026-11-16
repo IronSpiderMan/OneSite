@@ -2,6 +2,7 @@ import { ImageViewer } from '../../components/ui/image-viewer';
 {% set universal_capabilities = model.capabilities | default([]) | selectattr('selector_field', 'defined') | list %}
 {% set override_field_names = model.override_fields | default([]) | map(attribute='field') | list %}
 {% set writable_override_field_names = model.override_fields | default([]) | selectattr('write_handler', 'defined') | map(attribute='field') | list %}
+{% set has_fk_search = model.fields | selectattr('fk_info') | selectattr('is_search_field') | list | length > 0 %}
 import { resolveFilterDefault } from '../../utils/filterDefaults';
 import React, { useState, useEffect, useRef } from 'react';
 import { ArrowUpDown, ArrowUp, ArrowDown, Plus, Pencil, Trash2, Loader2, Eye{% if model.edit_mode == 'inplace_edit' %}, Save, X{% endif %}{% if model.importable %}, Upload{% endif %}{% if model.exportable %}, Download{% endif %}, Trash{% if model.is_tree %}, ChevronRight, ChevronDown, CornerDownRight, Folder, FolderOpen{% if model.tree_leaf %}, FileText{% endif %}{% endif %} } from 'lucide-react';
@@ -74,7 +75,8 @@ import { VideoStreamPlayer } from '../../components/ui/video-stream-player';
 import { LocationDisplayMap } from '../../components/ui/location-display-map';
 {% endif %}
 import { formatDateTime, formatTime, getUserTimeZone } from '../../lib/datetime';
-{% for fk in model.foreign_keys %}
+{% set fk_targets = model.foreign_keys | map(attribute='target_model') | list %}
+{% for fk in model.foreign_keys | unique(attribute='target_model') %}
 import { get{{ fk.target_model }}s, get{{ fk.target_model }} } from '../../services/{{ fk.target_service }}';
 {% endfor %}
 {% for field in model.fields %}
@@ -84,7 +86,9 @@ import * as {{ field.name|replace('_', ' ')|title|replace(' ', '') }}CompositeOp
 {% endfor %}
 {% if model.m2m_fields %}
 {% for m2m in model.m2m_fields %}
+{% if m2m.target_model not in fk_targets %}
 import { get{{ m2m.target_model }}s } from '../../services/{{ m2m.target_service }}';
+{% endif %}
 {% if m2m.editor == 'inline' %}
 {% for field in m2m.inline_schema.fields %}
 {% if field.foreignKey %}
@@ -187,6 +191,12 @@ const {{ model.name }}Page: React.FC<{{ model.name }}ListProps> = ({
     const store = use{{ model.name }}Store.getState();
     return store.canRestoreList(scopeFilters) ? store.listSearchValues : getDefaultSearchValues();
   });
+  {% if has_fk_search %}
+  const [searchLabels, setSearchLabels] = useState<Record<string, Record<string, string>>>(() => {
+    const store = use{{ model.name }}Store.getState();
+    return store.canRestoreList(scopeFilters) ? store.listSearchLabels : {};
+  });
+  {% endif %}
   const scopeFilterKey = JSON.stringify(scopeFilters);
   const [gotoPageInput, setGotoPageInput] = useState('');
   {% if model.multi_display %}
@@ -389,7 +399,6 @@ const {{ model.name }}Page: React.FC<{{ model.name }}ListProps> = ({
   {% for field in model.fields %}
   {% if field.fk_info %}
   const [{{ field.name|replace('_', ' ')|title|replace(' ', '') }}ValueLabels, set{{ field.name|replace('_', ' ')|title|replace(' ', '') }}ValueLabels] = useState<Record<string, string>>({});
-  const [search{{ field.name|replace('_', ' ')|title|replace(' ', '') }}Labels, setSearch{{ field.name|replace('_', ' ')|title|replace(' ', '') }}Labels] = useState<Record<string, string>>({});
   {% endif %}
   {% endfor %}
   {% if model.m2m_fields %}
@@ -436,6 +445,9 @@ const {{ model.name }}Page: React.FC<{{ model.name }}ListProps> = ({
     const store = use{{ model.name }}Store.getState();
     const values = store.canRestoreList(scopeFilters) ? store.listSearchValues : getDefaultSearchValues();
     setSearchValues(values);
+    {% if has_fk_search %}
+    setSearchLabels(store.canRestoreList(scopeFilters) ? store.listSearchLabels : {});
+    {% endif %}
     void ensureList(scopeFilters, buildSearchFilters(values), values);
     {% endif %}
   // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -939,18 +951,16 @@ const {{ model.name }}Page: React.FC<{{ model.name }}ListProps> = ({
     treeSearchFiltersRef.current = next;
     loadRoots(1);
     {% else %}
-    use{{ model.name }}Store.getState().setListSearchValues(searchValues);
+    use{{ model.name }}Store.getState().setListSearchValues(searchValues{% if has_fk_search %}, searchLabels{% endif %});
     fetchData(1, use{{ model.name }}Store.getState().size, next);
     {% endif %}
   };
 
   const resetSearch = () => {
     setSearchValues(getDefaultSearchValues());
-    {% for field in model.fields %}
-    {% if field.fk_info and field.is_search_field %}
-    setSearch{{ field.name|replace('_', ' ')|title|replace(' ', '') }}Labels({});
+    {% if has_fk_search %}
+    setSearchLabels({});
     {% endif %}
-    {% endfor %}
   };
 
   // Apply filter changes automatically while avoiding a request on every keystroke.
@@ -961,12 +971,20 @@ const {{ model.name }}Page: React.FC<{{ model.name }}ListProps> = ({
       return;
     }
     {% if not model.is_tree %}
+    {% if has_fk_search %}
+    const store = use{{ model.name }}Store.getState();
+    if (JSON.stringify(searchValues) === JSON.stringify(store.listSearchValues)) {
+      if (searchLabels !== store.listSearchLabels) store.setListSearchValues(searchValues, searchLabels);
+      return;
+    }
+    {% else %}
     if (JSON.stringify(searchValues) === JSON.stringify(use{{ model.name }}Store.getState().listSearchValues)) return;
+    {% endif %}
     {% endif %}
     const timer = setTimeout(applySearch, 300);
     return () => clearTimeout(timer);
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [searchValues]);
+  }, [searchValues{% if has_fk_search and not model.is_tree %}, searchLabels{% endif %}]);
 
   {% if model.list_mode == 'grid' and not model.is_tree %}
   const renderGridValue = (fieldName: string, item: any) => {

@@ -528,7 +528,8 @@ import { ImagesUpload } from '../../components/ui/images-upload';
 import { LocationInput } from '../../components/ui/location-input';
 import { VideoStreamInput } from '../../components/ui/video-stream-input';
 import { LinkTableOrderedSelect } from '../../components/ui/link-table-ordered-select';
-{% for fk in model.foreign_keys %}
+{% set fk_targets = model.foreign_keys | map(attribute='target_model') | list %}
+{% for fk in model.foreign_keys | unique(attribute='target_model') %}
 import { get{{ fk.target_model }}s } from '../../services/{{ fk.target_service }}';
 {% endfor %}
 {% for field in model.fields %}
@@ -538,7 +539,9 @@ import * as {{ field.name|replace('_', ' ')|title|replace(' ', '') }}CompositeOp
 {% endfor %}
 {% if model.m2m_fields %}
 {% for m2m in model.m2m_fields %}
+{% if m2m.target_model not in fk_targets %}
 import { get{{ m2m.target_model }}s } from '../../services/{{ m2m.target_service }}';
+{% endif %}
 {% if m2m.editor == 'inline' %}
 {% for field in m2m.inline_schema.fields %}
 {% if field.foreignKey %}
@@ -549,7 +552,7 @@ import * as {{ m2m.name|replace('_', ' ')|title|replace(' ', '') }}{{ field.name
 {% endfor %}
 {% endif %}
 {% endif %}
-{% for fk in model.foreign_keys %}
+{% for fk in model.foreign_keys | unique(attribute='target_model') %}
 import { get{{ fk.target_model }} } from '../../services/{{ fk.target_service }}';
 {% endfor %}
 {% if model.actions %}
@@ -685,7 +688,7 @@ const {{ model.name }}DetailPage: React.FC = () => {
     
     // State to store resolved foreign key data
     {% for fk in model.foreign_keys %}
-    const [{{ fk.target_service }}Data, set{{ fk.target_model }}Data] = useState<any>(null);
+    const [{{ fk.name }}RelatedData, set{{ fk.name|replace('_', ' ')|title|replace(' ', '') }}RelatedData] = useState<any>(null);
     {% endfor %}
 
     // State for M2M data
@@ -915,11 +918,11 @@ const {{ model.name }}DetailPage: React.FC = () => {
                 if (item) {
                     // Fetch FK data
                     {% for fk in model.foreign_keys %}
-                    set{{ fk.target_model }}Data(null);
+                    set{{ fk.name|replace('_', ' ')|title|replace(' ', '') }}RelatedData(null);
                     if (item.{{ fk.name }} !== null && item.{{ fk.name }} !== undefined) {
                         get{{ fk.target_model }}(item.{{ fk.name }}).then(res => {
                              if (res) {
-                                 set{{ fk.target_model }}Data(res);
+                                 set{{ fk.name|replace('_', ' ')|title|replace(' ', '') }}RelatedData(res);
                              }
                         });
                     }
@@ -1726,25 +1729,25 @@ const {{ model.name }}DetailPage: React.FC = () => {
                             <div className="mb-2 flex items-center justify-between">
                                 <Label className="text-lg font-semibold">{t('models.{{ fk.target_service }}.name')}</Label>
                                 <Badge variant="outline">
-                                    {String({{ fk.target_service }}Data?.{{ fk.label_field }} ?? currentItem.{{ fk.name }}_label ?? (currentItem.{{ fk.name }} ?? '-'))}
+                                    {String({{ fk.name }}RelatedData?.{{ fk.label_field }} ?? currentItem.{{ fk.name }}_label ?? (currentItem.{{ fk.name }} ?? '-'))}
                                 </Badge>
                             </div>
                             <div className="rounded-md border p-4">
                                 {currentItem.{{ fk.name }} === null || currentItem.{{ fk.name }} === undefined ? (
                                     <span className="text-muted-foreground italic">{t('common.no_result')}</span>
-                                ) : {{ fk.target_service }}Data ? (
+                                ) : {{ fk.name }}RelatedData ? (
                                     <div className="space-y-2">
                                         <div className="grid grid-cols-2 gap-2 text-sm">
                                             {/* Show all readable fields for the target model */}
                                             {% if fk.target_readable_fields %}
                                             {% for target_field in fk.target_readable_fields %}
-                                            { {{ fk.target_service }}Data.{{ target_field.name }} !== undefined && (
+                                            { {{ fk.name }}RelatedData.{{ target_field.name }} !== undefined && (
                                                 <>
                                                 <span className="text-muted-foreground">{t('{{ target_field.label_key }}')}:</span>
                                                 <div className="min-w-0 font-medium">
-                                                    {% set target_value = fk.target_service ~ 'Data.' ~ target_field.name %}
+                                                    {% set target_value = fk.name ~ 'RelatedData.' ~ target_field.name %}
                                                     {% if target_field.is_enum %}
-                                                    {{ detail_enum(target_field, fk.target_service, fk.target_service ~ 'Data') }}
+                                                    {{ detail_enum(target_field, fk.target_service, fk.name ~ 'RelatedData') }}
                                                     {% elif target_field.ui_type == 'bool' %}
                                                     { {{ target_value }} == null ? '-' : ({{ target_value }} ? 'Yes' : 'No') }
                                                     {% elif target_field.ui_type == 'datetime' %}
@@ -1752,9 +1755,9 @@ const {{ model.name }}DetailPage: React.FC = () => {
                                                     {% elif target_field.ui_type == 'time' %}
                                                     {formatTime({{ target_value }})}
                                                     {% elif target_field.ui_type == 'json' %}
-                                                    {{ inline_json(target_field, fk.target_service ~ 'Data') }}
+                                                    {{ inline_json(target_field, fk.name ~ 'RelatedData') }}
                                                     {% else %}
-                                                    {String({{ fk.target_service }}Data.{{ target_field.name }} ?? '-')}
+                                                    {String({{ fk.name }}RelatedData.{{ target_field.name }} ?? '-')}
                                                     {% endif %}
                                                 </div>
                                                 </>

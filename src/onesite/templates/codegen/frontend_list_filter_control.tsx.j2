@@ -72,24 +72,18 @@
             {% endif %}
             <SearchableSelect
               value={searchValues['{{ field.name }}'] || ''}
-              onValueChange={(v) => {
-                setSearchValues((s) => ({ ...s, ['{{ field.name }}']: v }));
-                if (v) {
-                  const key = String(v);
-                  const label = {{ field.name|replace('_', ' ')|title|replace(' ', '') }}ValueLabels[key] || '';
-                  if (label) {
-                    setSearch{{ field.name|replace('_', ' ')|title|replace(' ', '') }}Labels((s) => ({ ...s, [key]: label }));
-                  }
-                }
-              }}
+              onValueChange={(v) => setSearchValues((s) => ({ ...s, ['{{ field.name }}']: v }))}
+              onLabelChange={(label, value) => setSearchLabels((s) => ({
+                ...s, ['{{ field.name }}']: label ? { [String(value)]: label } : {},
+              }))}
               placeholder={`${t('common.select')} ${t('{{ field.label_key }}')}`}
               searchPlaceholder={`${t('common.search')} ${t('models.{{ field.fk_info.target_service }}.name')}...`}
-              valueLabels={search{{ field.name|replace('_', ' ')|title|replace(' ', '') }}Labels}
+              valueLabels={searchLabels['{{ field.name }}']}
               loadOptions={async (query) => {
                 const filters = query ? { {{ field.fk_info.label_field }}: query } : undefined;
                 const response = await get{{ field.fk_info.target_model }}s(1, 20, filters);
                 return response.items.map((item: any) => ({
-                  label: item.{{ field.fk_info.label_field }} || item.id,
+                  label: String(item.{{ field.fk_info.label_field }} || item.id),
                   value: item.id
                 }));
               }}

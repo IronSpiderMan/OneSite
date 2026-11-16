@@ -4,7 +4,7 @@ import { Empty, Select, Spin } from 'antd'
 export interface SearchableSelectProps {
   value?: string | number | (string | number)[]
   onValueChange: (value: string | number | (string | number)[]) => void
-  onLabelChange?: (label: string) => void
+  onLabelChange?: (label: string, value: string | number) => void
   placeholder?: string
   searchPlaceholder?: string
   emptyText?: string
@@ -80,7 +80,7 @@ export function SearchableSelect({
       onSearch={(query) => void search(query)}
       onChange={(next, option: any) => {
         onValueChange((next ?? (multiple ? [] : '')) as any)
-        if (!multiple) onLabelChange?.(String(option?.label || ''))
+        if (!multiple) onLabelChange?.(String(option?.label || ''), next ?? '')
       }}
       notFoundContent={loading ? <Spin size="small" /> : <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={emptyText} />}
       options={mergedOptions}

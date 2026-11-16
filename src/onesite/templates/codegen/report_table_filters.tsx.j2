@@ -1,5 +1,6 @@
 type ReportTableFilterProps = { searchValues: Record<string, any>; setSearchValues: React.Dispatch<React.SetStateAction<Record<string, any>>>; role: string };
 {% for model in table_report_models %}
+{% set has_fk_search = model.fields | selectattr('fk_info') | selectattr('is_search_field') | list | length > 0 %}
 const build{{ model.name }}TableFilters = (values: Record<string, any>, role: string): Record<string, any> => {
   const searchValues: Record<string, any> = {};
 {% for field in model.fields %}{% if field.is_search_field %}
@@ -17,10 +18,9 @@ const build{{ model.name }}TableFilters = (values: Record<string, any>, role: st
 };
 const {{ model.name }}TableFilters: React.FC<ReportTableFilterProps> = ({ searchValues, setSearchValues, role }) => {
   const { t, i18n } = useTranslation();
-{% for field in model.fields %}{% if field.fk_info and field.is_search_field %}
-  const [{{ field.name|replace('_', ' ')|title|replace(' ', '') }}ValueLabels] = useState<Record<string, string>>({});
-  const [search{{ field.name|replace('_', ' ')|title|replace(' ', '') }}Labels, setSearch{{ field.name|replace('_', ' ')|title|replace(' ', '') }}Labels] = useState<Record<string, string>>({});
-{% endif %}{% endfor %}
+{% if has_fk_search %}
+  const [searchLabels, setSearchLabels] = useState<Record<string, Record<string, string>>>({});
+{% endif %}
   return <div className="space-y-5">
 {% set ns = namespace(search_field_count=2) %}
 {% for field in model.fields %}{% if field.is_search_field %}
@@ -29,7 +29,12 @@ const {{ model.name }}TableFilters: React.FC<ReportTableFilterProps> = ({ search
     </React.Fragment>}
 {% endif %}{% endfor %}
 {% if model.fields | selectattr('is_search_field') | list %}
-    <Button type="button" size="sm" variant="outline" onClick={() => setSearchValues({})}>{t('common.reset', 'Reset')}</Button>
+    <Button type="button" size="sm" variant="outline" onClick={() => {
+      setSearchValues({});
+{% if has_fk_search %}
+      setSearchLabels({});
+{% endif %}
+    }}>{t('common.reset', 'Reset')}</Button>
 {% else %}
     <p className="py-6 text-center text-sm text-muted-foreground">{t('reports.editor.table_no_filters', 'No filters available for this model.')}</p>
 {% endif %}

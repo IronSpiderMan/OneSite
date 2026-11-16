@@ -103,6 +103,35 @@ async function main() {
         assert.deepEqual(observed.at(-1), {parent_id: 8, enabled: false});
     }
 
+    // A selected foreign-key label follows its filter through navigation and scope changes.
+    {
+        const x = setup(), s = x.store.getState;
+        const scope = {parent_id: 7};
+        const selected = {connector_id: 5};
+        const labels = {connector_id: {5: 'OPC UA'}};
+        await s().ensureList(scope);
+        s().setListSearchValues(selected, labels);
+        await s().fetchData(1, 20, {...scope, ...selected});
+        await s().ensureList(scope);
+        assert.deepEqual(clone(s().listSearchValues), selected);
+        assert.deepEqual(clone(s().listSearchLabels), labels);
+        assert.equal(x.calls.list, 2);
+
+        const otherScope = {parent_id: 8};
+        await s().ensureList(otherScope);
+        assert.deepEqual(clone(s().listSearchLabels), {});
+
+        s().setListSearchValues(selected, labels);
+        s().setListSearchValues({});
+        assert.deepEqual(clone(s().listSearchLabels), {});
+
+        s().setListSearchValues(selected, labels);
+        x.storage.set('token', 'account-b');
+        assert.equal(s().canRestoreList(otherScope), false);
+        await s().ensureList(otherScope);
+        assert.deepEqual(clone(s().listSearchLabels), {});
+    }
+
     checkTypes();
     // Detail round-trip preserves pagination, raw form values and fresh empty/nonempty pages.
     {

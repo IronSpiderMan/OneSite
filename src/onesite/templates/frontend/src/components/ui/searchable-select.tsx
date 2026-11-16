@@ -20,7 +20,7 @@ import {
 export interface SearchableSelectProps {
   value?: string | number | (string | number)[]
   onValueChange: (value: string | number | (string | number)[]) => void
-  onLabelChange?: (label: string) => void
+  onLabelChange?: (label: string, value: string | number) => void
   placeholder?: string
   searchPlaceholder?: string
   emptyText?: string
@@ -147,7 +147,7 @@ export function SearchableSelect({
     } else {
         onValueChange(optionValue)
         setSelectedLabel(optionLabel)
-        onLabelChange?.(optionLabel)
+        onLabelChange?.(optionLabel, optionValue)
         setOpen(false)
     }
   }
@@ -166,7 +166,7 @@ export function SearchableSelect({
     if (disabled) return
     onValueChange('')
     setSelectedLabel('')
-    onLabelChange?.('')
+    onLabelChange?.('', '')
   }
 
   const hasValue = !multiple && selectedLabel && value !== undefined && value !== ''

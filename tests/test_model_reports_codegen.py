@@ -407,6 +407,8 @@ def test_report_table_uses_list_field_renderers(tmp_path):
     assert "window.clearTimeout(timer)" in page
     assert "page: 1, filters:" in page
     assert "JSON.stringify(filters)" in page
+    assert "const [searchLabels, setSearchLabels] = useState" in page
+    assert "valueLabels={searchLabels['customer_id']}" in page
     assert "hiddenFields?: string[]" in page
     assert "visibleReportTableFields(availableFields, hiddenFields)" in page
     helpers = (templates / "report_table.tsx.j2").read_text().split("const ReportDataTable:")[0]

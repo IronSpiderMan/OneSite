@@ -20,7 +20,8 @@ interface {{ model.name }}State {
     filters: Record<string, any>;
     sorting: { sort_by?: string; sort_order?: 'asc' | 'desc' };
     listSearchValues: Record<string, any>;
-    setListSearchValues: (values: Record<string, any>) => void;
+    listSearchLabels: Record<string, Record<string, string>>;
+    setListSearchValues: (values: Record<string, any>, labels?: Record<string, Record<string, string>>) => void;
     canRestoreList: (scope: Record<string, any>) => boolean;
     ensureList: (scope: Record<string, any>, initialFilters?: Record<string, any>, initialSearchValues?: Record<string, any>) => Promise<void>;
     invalidateList: () => void;
@@ -66,7 +67,7 @@ export const use{{ model.name }}Store = create<{{ model.name }}State>((set, get)
         itemRequest = null;
         itemLoading = false;
         set({ data: [], total: 0, page: 1, size: 20, filters: {}, sorting: {},
-            currentItem: null, listSearchValues: {}, loading: false });
+            currentItem: null, listSearchValues: {}, listSearchLabels: {}, loading: false });
     };
     const loadList = (page: number, size: number, filters: Record<string, any>, quiet = false): Promise<void> => {
         ensureIdentity();
@@ -121,15 +122,16 @@ export const use{{ model.name }}Store = create<{{ model.name }}State>((set, get)
 
     return {
         data: [], total: 0, page: 1, size: 20, loading: false, currentItem: null,
-        filters: {}, sorting: {}, listSearchValues: {},
-        setListSearchValues: (values) => set({ listSearchValues: values }),
+        filters: {}, sorting: {}, listSearchValues: {}, listSearchLabels: {},
+        setListSearchValues: (values, labels = {}) => set({ listSearchValues: values, listSearchLabels: labels }),
         canRestoreList: (scope) => identity === identityKey() && scopeKey === queryKey(scope),
         ensureList: async (scope, initialFilters, initialSearchValues) => {
             ensureIdentity();
             if (!get().canRestoreList(scope)) {
                 invalidateList();
                 scopeKey = queryKey(scope);
-                set({ data: [], total: 0, page: 1, size: 20, filters: initialFilters ?? scope, sorting: {}, listSearchValues: initialSearchValues ?? {} });
+                set({ data: [], total: 0, page: 1, size: 20, filters: initialFilters ?? scope, sorting: {},
+                    listSearchValues: initialSearchValues ?? {}, listSearchLabels: {} });
             }
             const { page, size, filters, sorting } = get();
             const key = queryKey([identity, scopeKey, page, size, filters, sorting]);
