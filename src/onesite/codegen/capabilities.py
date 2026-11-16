@@ -155,9 +155,7 @@ def _compile_universal(model, mapper, config, path):
         )
         branches.append(entry)
 
-    if values - covered:
-        raise ValueError(f"{path} is missing branches for enum values: {', '.join(sorted(values - covered))}")
-    return branches
+    return branches, covered == values
 
 
 def compile_capabilities(model, raw):
@@ -174,6 +172,7 @@ def compile_capabilities(model, raw):
 
     compiled = []
     seen = set()
+    covers_all_values = False
     for entry in raw:
         try:
             config = _CAPABILITY_CONFIG.validate_python(entry)
@@ -184,7 +183,7 @@ def compile_capabilities(model, raw):
             if config.kind.value in seen:
                 raise ValueError(f"{config_path} is declared more than once")
             seen.add(config.kind.value)
-            entries = _compile_universal(model, mapper, config, config_path)
+            entries, covers_all_values = _compile_universal(model, mapper, config, config_path)
         else:
             entries = [_compile_adapter(model, mapper, config, config_path)]
         for adapter in entries:
@@ -200,20 +199,23 @@ def compile_capabilities(model, raw):
 
     branches = [entry for entry in compiled if "selector_field" in entry]
     if branches:
-        _validate_universal_columns(model, mapper, compiled, branches, f"{path}.universal")
+        _validate_universal_columns(
+            model, mapper, compiled, branches, f"{path}.universal", covers_all_values=covers_all_values,
+        )
     return compiled
 
 
-def _validate_universal_columns(model, mapper, compiled, branches, path):
+def _validate_universal_columns(model, mapper, compiled, branches, path, *, covers_all_values):
     selector = branches[0]["selector_field"]
     if any(selector in entry["fields"].values() for entry in compiled):
         raise ValueError(f"{path}.selector_field: {selector!r} cannot also be a mapped connection field")
 
     branch_fields = [set(entry["fields"].values()) for entry in branches]
-    always_active = set.intersection(*branch_fields)
-    always_active.update(
+    always_active = {
         name for entry in compiled if "selector_field" not in entry for name in entry["fields"].values()
-    )
+    }
+    if covers_all_values:
+        always_active.update(set.intersection(*branch_fields))
     for name in sorted(set.union(*branch_fields) - always_active):
         model_field, column = _model_column(model, mapper, name, path)
         _, optional = _unwrap_optional(model_field.annotation)

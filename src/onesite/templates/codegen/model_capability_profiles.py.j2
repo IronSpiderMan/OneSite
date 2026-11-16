@@ -141,8 +141,6 @@ def _check_profile(kind: str, profile: dict) -> None:
 def prepare_profiles(record, changes: dict, capabilities: list, *, creating: bool = False) -> None:
     """Prepare writes through the generated CRUD entry points."""
     bindings = {}
-    written_selectors = set()
-    active_selectors = set()
     active_secrets = set()
     inactive_secrets = set()
     for capability in capabilities:
@@ -152,14 +150,16 @@ def prepare_profiles(record, changes: dict, capabilities: list, *, creating: boo
         selector = capability.get("selector_field")
         selector_changed = False
         if selector is not None:
+            saved_selector = getattr(record, selector, None)
+            value = _value(changes.get(selector, saved_selector))
             if creating or selector in changes:
-                written_selectors.add(selector)
+                selector_type = type(record).model_fields[selector].annotation
+                if value not in (member.value for member in selector_type):
+                    raise HTTPException(422, f"Select a valid value for {selector}")
             if not profile_applies(record, capability, changes):
                 inactive_secrets.add(secret)
                 continue
-            active_selectors.add(selector)
-            selector_changed = (selector in changes
-                                and _value(changes[selector]) != _value(getattr(record, selector, None)))
+            selector_changed = value != _value(saved_selector)
         active_secrets.add(secret)
         if not creating and not selector_changed and not changes.keys() & fields.values():
             continue
@@ -172,8 +172,6 @@ def prepare_profiles(record, changes: dict, capabilities: list, *, creating: boo
         if creating or secret in changes:
             bindings.setdefault(secret, []).append(_binding(capability["kind"], after))
 
-    if written_selectors - active_selectors:
-        raise HTTPException(422, "Select a supported capability")
     for secret in inactive_secrets - active_secrets:
         if changes.get(secret, getattr(record, secret, None) if creating else None):
             raise HTTPException(422, "A password can only be set for an active capability")

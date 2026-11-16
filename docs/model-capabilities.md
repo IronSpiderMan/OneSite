@@ -43,7 +43,7 @@ MQTT 订阅页使用 MQTT 5。Endpoint 可用 `mqtt://` 或 `mqtts://`，默认�
 
 ## Universal Capability
 
-用 `kind: "universal"` 让同一个模型保存多种协议的连接。`selector_field` 指向模型中的非空字符串枚举列。每条记录启用一个分支。
+用 `kind: "universal"` 为同一个模型的不同协议配置能力。`selector_field` 指向模型中的非空字符串枚举列。每条记录最多启用一个分支。
 
 ```python
 from enum import Enum
@@ -56,6 +56,7 @@ class Protocol(str, Enum):
     OPCUA = "opcua"
     OPCUA_LEGACY = "opcua_legacy"
     PG = "pg"
+    S7 = "s7"
 
 
 class DatabaseDriver(str, Enum):
@@ -91,8 +92,8 @@ class Connection(SQLModel, table=True):
     driver: DatabaseDriver = DatabaseDriver.POSTGRESQL
 ```
 
-省略 `when` 时，分支键与枚举的值做相等比较。显式条件支持一个值，例如 `{"protocol": "opcua"}`，或一个值列表。每个枚举值必须恰好命中一个分支。一个模型可以声明一个 Universal，每个具体 `kind` 在该模型中最多使用一次。Python 类型配置对应 `UniversalCapabilityConfig` 和 `CapabilityBranchConfig`。
+省略 `when` 时，分支键与枚举的值做相等比较。显式条件支持一个值，例如 `{"protocol": "opcua"}`，或一个值列表。每个枚举值最多命中一个分支。示例中的 `s7` 可以正常创建和编辑，详情页会隐藏 Universal Capability 的操作入口。一个模型可以声明一个 Universal，每个具体 `kind` 在该模型中最多使用一次。Python 类型配置对应 `UniversalCapabilityConfig` 和 `CapabilityBranchConfig`。
 
-每个分支沿用对应能力的字段规则和 `permissions`。`field_map` 省略的项按同名映射。示例的 OPC UA 连接从 `opcua_url` 取地址，从 `username` 和 `password` 取凭据。`pg` 是选择值，数据库分支仍从 `driver` 读取 `postgresql`。`site sync` 检查每个分支的列名和类型。分支专用列需要能在未启用时省略，例如定义为 `str | None = None`，或像 `port` 一样提供默认值。
+每个分支沿用对应能力的字段规则和 `permissions`。`field_map` 省略的项按同名映射。示例的 OPC UA 连接从 `opcua_url` 取地址，从 `username` 和 `password` 取凭据。`pg` 是选择值，数据库分支仍从 `driver` 读取 `postgresql`。`site sync` 检查每个分支的列名和类型。对于会因选中的协议而隐藏的连接字段，需要允许省略，例如定义为 `str | None = None`，或像 `port` 一样提供默认值。
 
 创建和编辑表单按选择展示连接字段。保存时，后端校验当前分支的连接配置。详情页和操作 API 使用记录已保存的选择值，未启用的分支无法调用。选择字段遵循连接字段的写权限，也需要对能使用对应操作的角色可读。切换协议时，目标分支已有密码需要重新输入，或在目标分支允许时显式清除。

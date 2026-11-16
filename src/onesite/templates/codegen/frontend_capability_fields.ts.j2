@@ -57,7 +57,7 @@
     const savedValue = saved?.[capabilitySelectorField];
     const value = payload[capabilitySelectorField] ?? savedValue ?? capabilityFormDefaults[capabilitySelectorField];
     const active = capabilityForValue(value);
-    const missing = !active && operation === 'c' && hasFieldPerm(capabilitySelectorField, operation)
+    const missing = (value == null || value === '') && operation === 'c' && hasFieldPerm(capabilitySelectorField, operation)
       ? capabilitySelectorField
       : active?.requiredFields.find(field => {
         if (!hasFieldPerm(field, operation) || !capabilityFieldRequired(field, value, operation === 'u', savedValue)) return false;

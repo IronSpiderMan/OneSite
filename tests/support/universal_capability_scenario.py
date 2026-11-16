@@ -67,6 +67,29 @@ async def main():
     collection = "/api/v1/devices/"
     payload = {"name": "Device", "owner_id": 1, "protocol": "mqtt", "username": "operator"}
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        s7_payload = {"name": "S7 device", "owner_id": 1, "protocol": "s7"}
+        for invalid_protocol in (None, "", "unknown"):
+            response = await client.post(collection, headers=auth(3), json={
+                **s7_payload, "protocol": invalid_protocol,
+            })
+            assert response.status_code == 422, response.text
+        response = await client.post(collection, headers=auth(3), json={
+            **s7_payload, "password": "inactive-secret",
+        })
+        assert response.status_code == 422 and "inactive-secret" not in response.text, response.text
+        response = await client.post(collection, headers=auth(3), json=s7_payload)
+        assert response.status_code == 200 and response.json()["protocol"] == "s7", response.text
+        s7_id = response.json()["id"]
+        response = await client.put(f"{collection}{s7_id}", headers=auth(3), json={
+            "name": "Updated S7 device", "protocol": "s7",
+        })
+        assert response.status_code == 200, response.text
+        response = await client.put(f"{collection}{s7_id}", headers=auth(3), json={"protocol": "unknown"})
+        assert response.status_code == 422, response.text
+        response = await client.get(f"{collection}{s7_id}", headers=auth(1))
+        assert response.status_code == 200, response.text
+        assert response.json()["protocol"] == "s7" and response.json()["name"] == "Updated S7 device"
+
         response = await client.post(collection, headers=auth(3), json=payload)
         assert response.status_code == 422, response.text
         response = await client.post(collection, headers=auth(3), json={
@@ -138,6 +161,12 @@ async def main():
         assert response.status_code == 404, response.text
         response = await client.get(opcua, headers=auth(1))
         assert response.status_code == 200 and calls[-1] == ("opcua", "opc-secret"), response.text
+
+        response = await client.put(record_path, headers=auth(3), json={"protocol": "s7"})
+        assert response.status_code == 200 and response.json()["protocol"] == "s7", response.text
+        for path, params in [(opcua, None), (mqtt, {"topic_filter": "devices/#"}), (tables, None)]:
+            response = await client.get(path, headers=auth(3), params=params)
+            assert response.status_code == 404, response.text
 
         response = await client.put(record_path, headers=auth(3), json={"protocol": "mqtt", "password": ""})
         assert response.status_code == 200, response.text

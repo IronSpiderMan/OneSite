@@ -94,7 +94,6 @@ def test_universal_compiles_typed_and_dictionary_branches_with_default_mappings(
 
 @pytest.mark.parametrize(("branch", "override", "error"), [
     ("opc", {"when": {"protocol": ["opcua", "opc_alias", "mqtt"]}}, "overlap"),
-    ("opc", {"when": {"protocol": "opcua"}}, "missing branches for enum values"),
     ("opc", {"when": {"protocol": ["opcua", "opc_alias", "unknown"]}}, "must match one or more values"),
     ("opc", {"when": {"username": "opcua"}}, "protocol"),
     ("pg", {"field_map": {"port": "host"}}, "must have type int"),
@@ -105,6 +104,24 @@ def test_universal_rejects_invalid_conditions_and_mappings(branch, override, err
     config = deepcopy(UNIVERSAL_CONFIG)
     config["branches"][branch].update(override)
     with pytest.raises(ValueError, match=error):
+        compile_capabilities(UniversalProfile, [config])
+
+
+def test_unmatched_values_require_defaults_for_hidden_connection_fields():
+    config = {
+        **UNIVERSAL_CONFIG,
+        "branches": {
+            "mqtt": {
+                "kind": "mqtt_broker",
+                "when": {"protocol": [protocol.value for protocol in Protocol]},
+                "field_map": {"endpoint": "name"},
+            },
+        },
+    }
+    assert compile_capabilities(UniversalProfile, [config])[0]["fields"]["endpoint"] == "name"
+
+    config["branches"]["mqtt"]["when"] = {"protocol": "mqtt"}
+    with pytest.raises(ValueError, match="branch-specific field 'name' needs a default"):
         compile_capabilities(UniversalProfile, [config])
 
 
@@ -233,6 +250,7 @@ def test_universal_generated_app_dispatches_saved_connections(tmp_path, monkeypa
             OPCUA = "opcua"
             OPC_ALIAS = "opc_alias"
             PG = "pg"
+            S7 = "s7"
 
         class DatabaseDriver(str, Enum):
             POSTGRESQL = "postgresql"
@@ -269,6 +287,8 @@ def test_universal_generated_app_dispatches_saved_connections(tmp_path, monkeypa
     detail = (frontend / "pages/device/detail.tsx").read_text()
     assert "<OpcuaCapability" in detail and "<DatabaseCapability" in detail
     assert '"opc_alias"' in detail
+    for kind in ("opcua_server", "mqtt_broker", "database"):
+        assert f'capabilityForValue(currentItem.protocol)?.kind === "{kind}"' in detail
     requirements = (backend / "requirements.txt").read_text()
     assert "asyncua" in requirements and "gmqtt" in requirements
     assert "onesite.config" not in (backend / "app/models/devices.py").read_text()
