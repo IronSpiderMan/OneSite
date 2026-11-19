@@ -927,6 +927,14 @@ Compose 部署执行 `site build` 后，将签发的 `license.json` 放到 B 的
 续期时替换文件并重启后端。更换 `machine-id` 后需要重新申请和签发。使用整机镜像部署时，
 每台服务器需要各自的 `machine-id`。
 
+启用授权后，管理员和开发者可在 **系统 → 站点授权** 查看授权状态、授权对象和到期时间。
+页面将签发的额度和功能开关分别显示为可折叠列表，空分组自动隐藏。
+授权进入最后 30 天时，页面顶部的续期提醒会链接到「站点授权」。
+
+如需自定义额度的显示名称，可在 `LicenseConfig` 中设置
+`limit_labels={"device.max_count": {"zh": "设备数上限", "en": "Device limit"}}`。
+功能开关名称使用相同格式的 `feature_labels`。当前语言缺少显示名时，页面先尝试英文名称，再显示原始键名。
+
 项目可在模型钩子或服务中通过 `from app.core.licensing import require_limit` 读取限额。
 `require_limit("device.max_count")` 返回签名中的整数，额度缺失时报错。开发者负责确定计数
 口径并在写入事务中执行。`feature_enabled(name)` 读取通过

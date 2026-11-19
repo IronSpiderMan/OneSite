@@ -7,6 +7,7 @@ import ErrorPage from './pages/ErrorPage';
 import ProfilePage from './pages/Profile';
 import { AppToaster } from './components/ui/sonner';
 import SiteMetadata from './SiteMetadata';
+import { SiteLicenseGate } from './SiteLicense';
 
 // Simple Auth Guard
 function RequireAuth({ children }: { children: JSX.Element }) {
@@ -26,7 +27,7 @@ function App() {
   // URLs for the regular web build and Tauri development server.
   const Router = import.meta.env.VITE_DESKTOP === 'true' ? HashRouter : BrowserRouter;
 
-  return (
+  const routes = (
     <Router>
       <SiteMetadata />
       <AppToaster />
@@ -43,7 +44,7 @@ function App() {
         {PublicDashboardRoutes.map((route) => (
           <Route key={route.id} path={route.path} element={route.element} />
         ))}
-        
+
         <Route path="/" element={
           <RequireAuth>
             <AppLayout />
@@ -52,7 +53,7 @@ function App() {
           <Route path="profile" element={<ProfilePage />} />
           <Route index element={<Navigate to="/dashboard" replace />} />
           {GeneratedRoutes.map((route) => (
-             <Route key={route.id} path={route.path} element={route.element} />
+            <Route key={route.id} path={route.path} element={route.element} />
           ))}
           <Route path="*" element={<Navigate to="/error/404" replace />} />
         </Route>
@@ -60,6 +61,8 @@ function App() {
       </Routes>
     </Router>
   );
+
+  return <SiteLicenseGate>{routes}</SiteLicenseGate>;
 }
 
 export default App;

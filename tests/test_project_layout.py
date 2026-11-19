@@ -118,7 +118,10 @@ def test_created_project_syncs_into_generated_directories(tmp_path, monkeypatch)
         project / "generated" / "backend" / "app" / "api" / "api.py"
     ).read_text(encoding="utf-8")
     assert "from app.api.endpoints.custom import health" not in generated_router
-    assert (project / "generated" / "frontend" / "src" / "Routes.tsx").exists()
+    frontend_routes = (
+        project / "generated" / "frontend" / "src" / "Routes.tsx"
+    ).read_text(encoding="utf-8")
+    assert "builtin.license" not in frontend_routes
     assert (
         project / "generated" / "frontend" / "src-tauri" / "tauri.conf.json"
     ).exists()

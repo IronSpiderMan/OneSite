@@ -11,6 +11,7 @@ export type GeneratedRouteDefinition = {
   id: string;
   path: string;
   element: ReactNode;
+  requiredRoles?: string[];
 };
 
 function FeatureRouteGuard({
@@ -69,15 +70,22 @@ export function applyGeneratedRouteOverrides(
 ): GeneratedRouteDefinition[] {
   return routes.map((route) => {
     const override = GeneratedRouteOverrides[route.id];
-    if (!override) return route;
-    const Component = override.Component;
-    const element = override.access === null
-      ? <Component />
-      : (
-          <FeatureRouteGuard access={override.access}>
-            <Component />
-          </FeatureRouteGuard>
-        );
+    if (!override && !route.requiredRoles) return route;
+
+    let element = route.element;
+    if (override) {
+      const Component = override.Component;
+      element = override.access === null
+        ? <Component />
+        : (
+            <FeatureRouteGuard access={override.access}>
+              <Component />
+            </FeatureRouteGuard>
+          );
+    }
+    if (route.requiredRoles) {
+      element = <FeatureRouteGuard access={route.requiredRoles}>{element}</FeatureRouteGuard>;
+    }
     return { ...route, element };
   });
 }

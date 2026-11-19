@@ -1,6 +1,6 @@
 import React, { useEffect, useState, useCallback } from 'react';
-import { Menu as MenuIcon, X, LogOut, Settings, ChevronLeft, ChevronRight, ChevronDown } from 'lucide-react';
-import { Outlet, Link, useLocation, useNavigate } from 'react-router-dom';
+import { Menu as MenuIcon, X, LogOut, Settings, ShieldCheck, ChevronLeft, ChevronRight, ChevronDown } from 'lucide-react';
+import { Outlet, Link, matchPath, Navigate, useLocation, useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { GeneratedMenu, filterMenuByRole, findMenuItem, findMenuPath } from '../Menu';
 import { cn } from '../lib/utils';
@@ -8,6 +8,7 @@ import { Button } from './ui/button';
 import { AvatarFallback } from './ui/avatar-fallback';
 import { NotificationBell } from './notification-bell';
 import { Popover, PopoverContent, PopoverTrigger } from './ui/popover';
+import { canReadSiteLicense, LicenseDetailsProvider, LicenseExpiryBanner, siteLicensePagePath } from '../SiteLicense';
 
 type ThemeStyle = 'normal' | 'industrial' | 'neuron' | 'arco';
 
@@ -177,10 +178,22 @@ const AppLayout: React.FC = () => {
   const menuItems = filterMenuByRole(GeneratedMenu, userRole);
   const activeMenuItem = findMenuItem(menuItems, location.pathname);
   const activeMenuPath = findMenuPath(menuItems, location.pathname);
+  const token = localStorage.getItem('token');
+  const showLicenseLink = canReadSiteLicense(userRole, token);
+  if (showLicenseLink && location.pathname === '/settings' && location.hash === '#site-license') {
+    return <Navigate to={siteLicensePagePath} replace />;
+  }
+  const systemLinks = [
+    ...(showLicenseLink
+      ? [{ path: siteLicensePagePath, label: 'license.page_title', icon: ShieldCheck }]
+      : []),
+    { path: '/settings', label: 'common.settings', icon: Settings },
+  ];
+  const activeSystemLink = systemLinks.find(({ path }) => matchPath(path, location.pathname));
   const activePageName = activeMenuItem
     ? t(activeMenuItem.label)
-    : location.pathname === '/settings'
-      ? t('common.settings')
+    : activeSystemLink
+      ? t(activeSystemLink.label)
       : t('common.dashboard', 'Dashboard');
 
   return (
@@ -403,25 +416,32 @@ const AppLayout: React.FC = () => {
                 {isNeuron ? <><span>02</span> SYSTEM</> : t('common.system', 'System')}
               </div>
             )}
-            <Link
-              to="/settings"
-              title={isCollapsed ? t('common.settings') : undefined}
-              className={cn(
-                "flex items-center transition-all duration-150",
-                isNeuron && "neuron-nav-item",
-                isArco && "arco-nav-item",
-                NAV_ITEM_BASE[theme],
-                isCollapsed
-                  ? "justify-center py-2.5 px-0"
-                  : "space-x-2 px-4 py-2",
-                location.pathname === "/settings"
-                  ? NAV_ACTIVE[theme]
-                  : NAV_INACTIVE[theme]
-              )}
-            >
-              <Settings className="h-4 w-4" />
-              {!isCollapsed && <span className="text-sm font-medium">{t('common.settings')}</span>}
-            </Link>
+            {systemLinks.map(({ path, label, icon: Icon }) => {
+              const active = activeSystemLink?.path === path;
+              const title = t(label);
+              return (
+                <Link
+                  key={path}
+                  to={path}
+                  aria-current={active ? 'page' : undefined}
+                  aria-label={isCollapsed ? title : undefined}
+                  title={isCollapsed ? title : undefined}
+                  className={cn(
+                    "flex items-center transition-all duration-150",
+                    isNeuron && "neuron-nav-item",
+                    isArco && "arco-nav-item",
+                    NAV_ITEM_BASE[theme],
+                    isCollapsed
+                      ? "justify-center py-2.5 px-0"
+                      : "space-x-2 px-4 py-2",
+                    active ? NAV_ACTIVE[theme] : NAV_INACTIVE[theme]
+                  )}
+                >
+                  <Icon aria-hidden="true" className="h-4 w-4" />
+                  {!isCollapsed && <span className="text-sm font-medium">{title}</span>}
+                </Link>
+              );
+            })}
           </div>
         </nav>
 
@@ -474,9 +494,12 @@ const AppLayout: React.FC = () => {
                 </Button>
             </div>
         </header>
-        <main className={cn("flex-1 min-h-0 p-6 overflow-auto", isNormal && "ant-admin-content", isNeuron && "neuron-workspace px-5 py-6 md:px-8 md:py-7", isArco && "arco-workspace px-5 py-5 md:px-7 md:py-6")}>
+        <LicenseDetailsProvider userRole={userRole} token={token}>
+          <LicenseExpiryBanner />
+          <main className={cn("flex-1 min-h-0 p-6 overflow-auto", isNormal && "ant-admin-content", isNeuron && "neuron-workspace px-5 py-6 md:px-8 md:py-7", isArco && "arco-workspace px-5 py-5 md:px-7 md:py-6")}>
             <Outlet />
-        </main>
+          </main>
+        </LicenseDetailsProvider>
       </div>
     </div>
   );

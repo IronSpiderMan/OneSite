@@ -12,6 +12,7 @@ def generate_locale_files(
     frontend_features: List[Dict[str, Any]] | None = None,
     tools: List[Dict[str, Any]] | None = None,
     scheduled_tasks: List[Dict[str, Any]] | None = None,
+    license_config: dict[str, Any] | None = None,
 ):
 
     zh_field_defaults: Dict[str, str] = {
@@ -1359,6 +1360,62 @@ def generate_locale_files(
             }
             for task in scheduled_tasks or []
         }
+
+    if license_config and license_config.get("enabled"):
+        en_translations["license"] = {
+            "page_title": "Site license",
+            "title": "License information",
+            "status": "Status",
+            "issued_to": "Licensed to",
+            "expires_at": "Expires at",
+            "active": "Active",
+            "expiring": "Expiring soon",
+            "limits": "Licensed limits",
+            "features": "Licensed features",
+            "enabled": "Enabled",
+            "disabled": "Disabled",
+            "item_count_one": "{{count}} item",
+            "item_count_other": "{{count}} items",
+            "expires_within_day": "The site license expires within 24 hours.",
+            "expires_in_days_other": "The site license expires within {{count}} days.",
+            "view_details": "View license details",
+            "checking": "Checking site availability…",
+            "loading": "Loading license information…",
+            "load_failed": "License information is temporarily unavailable.",
+            "unavailable": "Site license unavailable",
+            "service_unavailable": "Site service unavailable",
+            "contact_admin": "Please contact your site administrator.",
+        }
+        zh_translations["license"] = {
+            "page_title": "站点授权",
+            "title": "授权信息",
+            "status": "授权状态",
+            "issued_to": "授权对象",
+            "expires_at": "到期时间",
+            "active": "授权有效",
+            "expiring": "即将到期",
+            "limits": "授权额度",
+            "features": "授权功能",
+            "enabled": "已启用",
+            "disabled": "未启用",
+            "item_count_other": "{{count}} 项",
+            "expires_within_day": "站点授权将在 24 小时内到期。",
+            "expires_in_days_other": "站点授权将在 {{count}} 天内到期。",
+            "view_details": "查看授权信息",
+            "checking": "正在检查站点服务…",
+            "loading": "正在加载授权信息…",
+            "load_failed": "暂时无法加载授权信息。",
+            "unavailable": "站点授权不可用",
+            "service_unavailable": "站点服务不可用",
+            "contact_admin": "请联系站点管理员。",
+        }
+        for language, locale in (("en", en_translations), ("zh", zh_translations)):
+            for section in ("limit_labels", "feature_labels"):
+                locale["license"][section] = {
+                    key: labels[language]
+                    for key, labels in license_config.get(section, {}).items()
+                    if language in labels and labels[language].strip()
+                }
 
     write_file_with_status(locale_dir / "en.json", json.dumps(en_translations, indent=2))
     write_file_with_status(locale_dir / "zh.json", json.dumps(zh_translations, indent=2, ensure_ascii=False))

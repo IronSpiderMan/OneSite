@@ -1643,6 +1643,16 @@ Replace the file and restart the backend to activate a renewal. A host with
 a different machine ID needs a new request. Cloned systems must have distinct
 machine IDs for machine binding to distinguish them.
 
+When licensing is enabled, admins and developers can open **System → Site license**
+to view the status, licensee, and expiration time. The page groups the limits and
+feature flags from the signed license into collapsible lists and omits empty groups.
+During the final 30 days, the top-of-page renewal reminder links to this page.
+
+To customize a limit's display name, set
+`limit_labels={"device.max_count": {"en": "Device limit", "zh": "设备数上限"}}`
+in `LicenseConfig`. Use `feature_labels` in the same format for feature flags.
+The page falls back to English when a localized label is missing, then to the original signed key.
+
 Use `from app.core.licensing import require_limit` in project model hooks or
 services. For example, `require_limit("device.max_count")` returns the signed
 integer or raises if the claim is missing. The project owns the counting

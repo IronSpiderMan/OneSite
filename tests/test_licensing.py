@@ -47,7 +47,9 @@ def test_offline_license_workflow(tmp_path, monkeypatch):
         "issue", "--request", "license-request.json", "--private-key", private_key.name,
         "--key-id", "primary", "--issued-to", "客户甲", "--expires-at", expires_at,
         "--limit", "device.max_count=100", "--limit", "connector.max_count=20",
-        "--feature", "report_export=true", input="test-password\n",
+        "--limit", "data.max_bytes=9007199254740993", "--limit", "export.max_files=0",
+        "--feature", "report_export=true", "--feature", "remote.diagnostics=false",
+        input="test-password\n",
     )
     license_file = tmp_path / "license.json"
 
@@ -58,6 +60,11 @@ def test_offline_license_workflow(tmp_path, monkeypatch):
         config = SiteConfig(license=LicenseConfig(
             product_id="org.example.licensed",
             public_keys={"primary": Path(__file__).with_name("license-signing-public.pem").read_text()},
+            limit_labels={
+                "export.max_files": {"en": "Export limit", "zh": "导出上限"},
+                "connector.max_count": {"en": "", "zh": " "},
+            },
+            feature_labels={"remote.diagnostics": {"en": "Remote diagnostics", "zh": "远程诊断"}},
         ))
     """))
     model_dir = Path("app/models")
@@ -80,6 +87,28 @@ def test_offline_license_workflow(tmp_path, monkeypatch):
         timeout=35,
     )
     assert synced.returncode == 0, synced.stdout + synced.stderr
+
+    frontend = tmp_path / "generated/frontend/src"
+    routes = (frontend / "Routes.tsx").read_text(encoding="utf-8")
+    assert "id: 'builtin.license'," in routes
+    assert "path: siteLicensePagePath," in routes
+    assert "requiredRoles: ['admin', 'developer']" in routes
+    layout = (frontend / "components/Layout.tsx").read_text(encoding="utf-8")
+    assert "canReadSiteLicense(userRole, token)" in layout
+    assert "path: siteLicensePagePath" in layout
+    settings = (frontend / "pages/Settings.tsx").read_text(encoding="utf-8")
+    assert "LicenseDetailsCard" not in settings
+    license_page = (frontend / "SiteLicense.tsx").read_text(encoding="utf-8")
+    assert "siteLicensePagePath = '/system/license'" in license_page
+    assert "to={siteLicensePagePath}" in license_page
+
+    for language, limit_label, feature_label in (
+        ("en", "Export limit", "Remote diagnostics"),
+        ("zh", "导出上限", "远程诊断"),
+    ):
+        locale = json.loads((frontend / f"locales/{language}.json").read_text(encoding="utf-8"))
+        assert locale["license"]["limit_labels"] == {"export.max_files": limit_label}
+        assert locale["license"]["feature_labels"] == {"remote.diagnostics": feature_label}
 
     backend = tmp_path / "generated/backend"
     script = dedent("""\
@@ -144,6 +173,11 @@ def test_offline_license_workflow(tmp_path, monkeypatch):
 
         with TestClient(app) as client:
             assert client.get("/api/v1/openapi.json").status_code == 200
+            status = client.get("/api/v1/license/status")
+            assert status.status_code == 200, status.text
+            assert status.json() == {"status": "active"}
+            assert status.headers["cache-control"] == "no-store"
+            assert client.get("/api/v1/license/details").status_code == 401
             assert require_limit("device.max_count") == 100
             assert require_limit("connector.max_count") == 20
             assert feature_enabled("report_export")
@@ -154,6 +188,39 @@ def test_offline_license_workflow(tmp_path, monkeypatch):
                 "password": settings.FIRST_SUPERUSER_PASSWORD,
             })
             assert login.status_code == 200, login.text
+            developer_headers = {"Authorization": "Bearer " + login.json()["access_token"]}
+            details = client.get("/api/v1/license/details", headers=developer_headers)
+            assert details.status_code == 200, details.text
+            assert details.headers["cache-control"] == "no-store"
+            payload = json.loads(original_license)["payload"]
+            assert details.json() == {
+                "issued_to": payload["issued_to"],
+                "expires_at": payload["expires_at"].replace("+00:00", "Z"),
+                "remaining_days": 1,
+                "limits": {
+                    "device.max_count": "100",
+                    "connector.max_count": "20",
+                    "data.max_bytes": "9007199254740993",
+                    "export.max_files": "0",
+                },
+                "features": {"report_export": True, "remote.diagnostics": False},
+            }
+
+            for role, expected in (("admin", 200), ("user", 403)):
+                email = role + "@example.test"
+                password = "a-test-password"
+                created = client.post("/api/v1/users/", headers=developer_headers, json={
+                    "email": email, "password": password, "role": role,
+                })
+                assert created.status_code == 200, created.text
+                user_login = client.post("/api/v1/login/access-token", data={
+                    "username": email, "password": password,
+                })
+                assert user_login.status_code == 200, user_login.text
+                headers = {"Authorization": "Bearer " + user_login.json()["access_token"]}
+                response = client.get("/api/v1/license/details", headers=headers)
+                assert response.status_code == expected, response.text
+
             with client.websocket_connect("/api/v1/ws?token=" + login.json()["access_token"]) as ws:
                 deadline = monotonic() + 5
                 while not manager.active_connections:
@@ -162,12 +229,14 @@ def test_offline_license_workflow(tmp_path, monkeypatch):
                 license_file.unlink()
                 deadline = monotonic() + 5
                 while True:
-                    response = client.get("/api/v1/openapi.json")
+                    response = client.get("/api/v1/license/status")
                     if response.status_code == 503:
                         break
                     assert monotonic() < deadline
                     sleep(0.05)
                 assert response.json()["code"] == "LICENSE_UNAVAILABLE"
+                assert response.headers["cache-control"] == "no-store"
+                assert client.get("/api/v1/license/details", headers=developer_headers).status_code == 503
                 try:
                     ws.receive_text()
                     raise AssertionError("Invalid license kept the websocket open")
@@ -207,3 +276,4 @@ def test_compose_mounts_host_identity_and_license_only_when_enabled():
     assert "source: /etc/machine-id\n        target: /run/onesite/machine-id\n        read_only: true" in compose
     assert "source: ./license\n        target: /run/onesite/license\n        read_only: true" in compose
     assert "LICENSE_FILE=/run/onesite/license/license.json" in compose
+    assert "API_URL=/api/v1" in compose

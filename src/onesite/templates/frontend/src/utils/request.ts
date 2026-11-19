@@ -1,10 +1,12 @@
-import axios from 'axios';
+import axios, { type AxiosResponse } from 'axios';
 import { toast } from 'sonner';
 
 declare module 'axios' {
   export interface AxiosRequestConfig {
     /** The caller will present a contextual error message for this request. */
     suppressErrorToast?: boolean;
+    /** The caller handles a permission denial within the current page. */
+    suppressForbiddenRedirect?: boolean;
   }
 }
 
@@ -40,6 +42,12 @@ export const request = axios.create({
   baseURL,
   timeout: 30000,
 });
+
+export const LICENSE_UNAVAILABLE_EVENT = 'onesite:license_unavailable';
+
+export function isLicenseUnavailable(response?: AxiosResponse): boolean {
+  return response?.status === 503 && response.data?.code === 'LICENSE_UNAVAILABLE';
+}
 
 /**
  * Turn the API's structured errors into a message suitable for a form toast.
@@ -96,7 +104,12 @@ request.interceptors.response.use(
     return response;
   },
   (error) => {
+    if (axios.isCancel(error)) return Promise.reject(error);
     const suppressErrorToast = error.config?.suppressErrorToast === true;
+    if (isLicenseUnavailable(error.response)) {
+      window.dispatchEvent(new Event(LICENSE_UNAVAILABLE_EVENT));
+      return Promise.reject(error);
+    }
     if (error.response) {
       if (error.response.status === 401) {
         localStorage.removeItem('token');
@@ -116,7 +129,7 @@ request.interceptors.response.use(
           if (window.location.pathname !== '/login') {
             redirectTo('/login');
           }
-        } else if (!window.location.pathname.startsWith('/error/403')) {
+        } else if (!error.config?.suppressForbiddenRedirect && !window.location.pathname.startsWith('/error/403')) {
           redirectTo('/error/403');
         }
       } else if (error.response.status >= 500 && !suppressErrorToast) {

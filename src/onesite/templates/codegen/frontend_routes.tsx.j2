@@ -19,6 +19,9 @@ import BuiltinScheduledTasks from './pages/ScheduledTasks';
 {% endif %}
 import SettingsPage from './pages/Settings';
 import DashboardPage from './pages/Dashboard';
+{% if licensing_enabled %}
+import { SiteLicensePage, siteLicensePagePath } from './SiteLicense';
+{% endif %}
 {% if public_dashboard is defined and public_dashboard.enabled %}
 {% if public_dashboard.component %}
 import PublicDashboardPage from './custom/features/{{ public_dashboard.component.rsplit('.', 1)[0] }}';
@@ -73,6 +76,14 @@ const GeneratedBaseRoutes: GeneratedRouteDefinition[] = [
     path: '/settings',
     element: <SettingsPage />,
   },
+{% if licensing_enabled %}
+  {
+    id: 'builtin.license',
+    path: siteLicensePagePath,
+    requiredRoles: ['admin', 'developer'],
+    element: <SiteLicensePage />,
+  },
+{% endif %}
 {% if reports_enabled %}
   {
     id: 'builtin.reports',

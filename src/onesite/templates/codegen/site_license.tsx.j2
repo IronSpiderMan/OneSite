@@ -1,0 +1,294 @@
+import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
+import axios from 'axios';
+import { AlertTriangle, ChevronRight, ShieldAlert } from 'lucide-react';
+import { Link, useLocation } from 'react-router-dom';
+import { useTranslation } from 'react-i18next';
+import { Button } from './components/ui/button';
+import { Card, CardContent, CardHeader } from './components/ui/card';
+import { FIELD_COLORS } from './components/ui/field-color';
+import { formatDateTime, getUserTimeZone } from './lib/datetime';
+import { getBaseURL, isLicenseUnavailable, LICENSE_UNAVAILABLE_EVENT, request } from './utils/request';
+
+const licenseEnabled = {{ ((config.get('license') or {}).get('enabled', false)) | tojson }};
+const refreshInterval = 60_000;
+const requestTimeout = 5_000;
+const warningDays = 30;
+const badgeClass = 'inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs font-semibold';
+
+export const siteLicensePagePath = '/system/license';
+
+export function canReadSiteLicense(userRole: string, token: string | null): boolean {
+  return licenseEnabled && Boolean(token) && (userRole === 'admin' || userRole === 'developer');
+}
+
+type SiteLicenseStatus = 'checking' | 'active' | 'invalid' | 'unreachable';
+
+export function SiteLicenseGate({ children }: { children: ReactNode }) {
+  const { t } = useTranslation();
+  const [status, setStatus] = useState<SiteLicenseStatus>('checking');
+
+  useEffect(() => {
+    if (!licenseEnabled) return;
+
+    let pending: AbortController | undefined;
+    const unavailable = () => {
+      // Preserve an open page during transient connection failures.
+      setStatus((previous) => previous === 'checking' ? 'unreachable' : previous);
+    };
+    const checkStatus = async () => {
+      if (pending) return;
+      const controller = new AbortController();
+      pending = controller;
+      try {
+        const { data } = await axios.get('/license/status', {
+          baseURL: getBaseURL(),
+          signal: controller.signal,
+          timeout: requestTimeout,
+        });
+        if (controller.signal.aborted) return;
+        if (data?.status === 'active') setStatus('active');
+        else unavailable();
+      } catch (error) {
+        if (controller.signal.aborted) return;
+        if (axios.isAxiosError(error) && isLicenseUnavailable(error.response)) {
+          setStatus('invalid');
+        } else {
+          unavailable();
+        }
+      } finally {
+        pending = undefined;
+      }
+    };
+    const invalidate = () => {
+      pending?.abort();
+      setStatus('invalid');
+    };
+
+    window.addEventListener(LICENSE_UNAVAILABLE_EVENT, invalidate);
+    void checkStatus();
+    const timer = window.setInterval(checkStatus, refreshInterval);
+    return () => {
+      window.removeEventListener(LICENSE_UNAVAILABLE_EVENT, invalidate);
+      window.clearInterval(timer);
+      pending?.abort();
+    };
+  }, []);
+
+  if (!licenseEnabled || status === 'active') return <>{children}</>;
+
+  const checking = status === 'checking';
+  const title = checking
+    ? t('license.checking')
+    : t(status === 'invalid' ? 'license.unavailable' : 'license.service_unavailable');
+  return (
+    <main className="flex min-h-screen items-center justify-center bg-background p-6">
+      <Card className="w-full max-w-md">
+        <CardHeader>
+          {checking ? null : <ShieldAlert aria-hidden="true" className="mb-2 size-6 text-muted-foreground" />}
+          <h1 role="status" className="text-xl font-semibold">{title}</h1>
+        </CardHeader>
+        {checking ? null : (
+          <CardContent className="space-y-4">
+            <p className="text-sm text-muted-foreground">{t('license.contact_admin')}</p>
+            <Button variant="outline" onClick={() => window.location.reload()}>
+              {t('common.retry')}
+            </Button>
+          </CardContent>
+        )}
+      </Card>
+    </main>
+  );
+}
+
+type LicenseDetails = {
+  issued_to: string;
+  expires_at: string;
+  remaining_days: number;
+  limits: Record<string, string>;
+  features: Record<string, boolean>;
+};
+
+type DetailsState =
+  | { status: 'loaded'; details: LicenseDetails }
+  | { status: 'loading' | 'error' }
+  | null;
+
+const DetailsContext = createContext<DetailsState>(null);
+
+export function LicenseDetailsProvider({ children, userRole, token }: {
+  children: ReactNode;
+  userRole: string;
+  token: string | null;
+}) {
+  const canRead = canReadSiteLicense(userRole, token);
+  const [state, setState] = useState<DetailsState>({ status: 'loading' });
+
+  useEffect(() => {
+    if (!canRead) return;
+
+    const controller = new AbortController();
+    setState({ status: 'loading' });
+    const loadDetails = async () => {
+      try {
+        const { data } = await request.get<LicenseDetails>('/license/details', {
+          signal: controller.signal,
+          timeout: requestTimeout,
+          suppressErrorToast: true,
+          suppressForbiddenRedirect: true,
+        });
+        if (!controller.signal.aborted) setState({ status: 'loaded', details: data });
+      } catch (error) {
+        if (controller.signal.aborted) return;
+        const status = axios.isAxiosError(error) ? error.response?.status : undefined;
+        setState(status === 401 || status === 403 ? null : { status: 'error' });
+      }
+    };
+
+    void loadDetails();
+    const timer = window.setInterval(loadDetails, refreshInterval);
+    return () => {
+      window.clearInterval(timer);
+      controller.abort();
+    };
+  }, [canRead, token]);
+
+  return <DetailsContext.Provider value={canRead ? state : null}>{children}</DetailsContext.Provider>;
+}
+
+export function LicenseExpiryBanner() {
+  const { t } = useTranslation();
+  const state = useContext(DetailsContext);
+  const days = state?.status === 'loaded' ? state.details.remaining_days : undefined;
+  if (days === undefined || days > warningDays) return null;
+
+  return (
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-amber-300 bg-amber-50 px-4 py-2 text-sm text-amber-900 dark:border-amber-800 dark:bg-amber-950 dark:text-amber-200">
+      <AlertTriangle aria-hidden="true" className="size-4 shrink-0" />
+      <span role="status">
+        {days === 1 ? t('license.expires_within_day') : t('license.expires_in_days', { count: days })}
+      </span>
+      <Link className="font-medium underline underline-offset-2" to={siteLicensePagePath}>
+        {t('license.view_details')}
+      </Link>
+    </div>
+  );
+}
+
+type LicenseLabelMaps = Partial<Record<'limit_labels' | 'feature_labels', Record<string, string>>>;
+
+function entryLabel(labels: (Record<string, string> | undefined)[], key: string): string {
+  for (const map of labels) {
+    if (map && Object.prototype.hasOwnProperty.call(map, key)) return map[key];
+  }
+  return key;
+}
+
+function LicenseEntryGroup({ title, items }: {
+  title: string;
+  items: { key: string; label: string; value: ReactNode }[];
+}) {
+  const { t } = useTranslation();
+  if (!items.length) return null;
+
+  return (
+    <Card>
+      <details open className="group">
+        <summary className="flex min-h-11 cursor-pointer list-none flex-wrap items-center gap-x-2 gap-y-1 rounded-lg bg-muted/40 px-4 py-2.5 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring group-open:rounded-b-none group-open:border-b [&::-webkit-details-marker]:hidden">
+          <ChevronRight aria-hidden="true" className="size-4 shrink-0 text-muted-foreground group-open:rotate-90" />
+          <span className="font-semibold">{title}</span>
+          <span className="text-xs tabular-nums text-muted-foreground">{t('license.item_count', { count: items.length })}</span>
+        </summary>
+        <dl className="divide-y px-4 text-sm">
+          {items.map(({ key, label, value }) => (
+            <div key={key} className="grid grid-cols-[minmax(0,1fr)_minmax(0,45%)] items-baseline gap-3 py-2">
+              <dt className="[overflow-wrap:anywhere]">{label}</dt>
+              <dd className="text-end font-medium tabular-nums [overflow-wrap:anywhere]">{value}</dd>
+            </div>
+          ))}
+        </dl>
+      </details>
+    </Card>
+  );
+}
+
+export function SiteLicensePage() {
+  const { t, i18n } = useTranslation();
+  const state = useContext(DetailsContext);
+  const heading = useRef<HTMLHeadingElement>(null);
+  const location = useLocation();
+
+  useEffect(() => {
+    heading.current?.closest('main')?.scrollTo(0, 0);
+    heading.current?.focus({ preventScroll: true });
+  }, [location.key]);
+
+  const details = state?.status === 'loaded' ? state.details : null;
+  const expiring = details !== null && details.remaining_days <= warningDays;
+  const labelsByLanguage: (LicenseLabelMaps | undefined)[] = i18n.languages.map(
+    (language) => i18n.getResourceBundle(language, 'translation')?.license,
+  );
+  const limitLabels = labelsByLanguage.map((labels) => labels?.limit_labels);
+  const featureLabels = labelsByLanguage.map((labels) => labels?.feature_labels);
+  const numberFormat = new Intl.NumberFormat(i18n.resolvedLanguage);
+  const limits = Object.entries(details?.limits ?? {})
+    .sort(([left], [right]) => left.localeCompare(right))
+    .map(([key, value]) => ({
+      key,
+      label: entryLabel(limitLabels, key),
+      value: numberFormat.format(BigInt(value)),
+    }));
+  const features = Object.entries(details?.features ?? {})
+    .sort(([left], [right]) => left.localeCompare(right))
+    .map(([key, enabled]) => ({
+      key,
+      label: entryLabel(featureLabels, key),
+      value: (
+        <span className={`${badgeClass} ${enabled ? FIELD_COLORS.green : 'border-transparent bg-muted text-muted-foreground'}`}>
+          {t(enabled ? 'license.enabled' : 'license.disabled')}
+        </span>
+      ),
+    }));
+
+  return (
+    <section className="mx-auto w-full max-w-4xl space-y-3" aria-labelledby="site-license-heading">
+      <h1 ref={heading} id="site-license-heading" tabIndex={-1} className="pb-1 text-2xl font-bold tracking-tight text-foreground">
+        {t('license.page_title')}
+      </h1>
+      <Card>
+        <CardHeader className="p-4 pb-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="font-semibold">{t('license.title')}</h2>
+            {details && (
+              <span role="status" className={`${badgeClass} ${FIELD_COLORS[expiring ? 'amber' : 'green']}`}>
+                <span aria-hidden="true" className="size-1.5 shrink-0 rounded-full bg-current" />
+                {t(expiring ? 'license.expiring' : 'license.active')}
+              </span>
+            )}
+          </div>
+        </CardHeader>
+        <CardContent className="p-4 pt-0">
+          {details ? (
+            <dl className="grid grid-cols-2 gap-3 text-sm">
+              <div className="min-w-0">
+                <dt className="text-xs text-muted-foreground">{t('license.issued_to')}</dt>
+                <dd className="mt-1 font-medium [overflow-wrap:anywhere]">{details.issued_to}</dd>
+              </div>
+              <div className="min-w-0">
+                <dt className="text-xs text-muted-foreground">{t('license.expires_at')}</dt>
+                <dd className="mt-1 font-medium tabular-nums [overflow-wrap:anywhere]">
+                  <time dateTime={details.expires_at}>{formatDateTime(details.expires_at, getUserTimeZone())}</time>
+                </dd>
+              </div>
+            </dl>
+          ) : (
+            <p role="status" className="text-sm text-muted-foreground">
+              {t(state?.status === 'loading' ? 'license.loading' : 'license.load_failed')}
+            </p>
+          )}
+        </CardContent>
+      </Card>
+      <LicenseEntryGroup title={t('license.limits')} items={limits} />
+      <LicenseEntryGroup title={t('license.features')} items={features} />
+    </section>
+  );
+}

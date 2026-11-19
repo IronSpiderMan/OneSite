@@ -5,9 +5,11 @@ from __future__ import annotations
 import asyncio
 import logging
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
+from math import ceil
 from pathlib import Path
 
+from pydantic import BaseModel
 from starlette.responses import JSONResponse
 from starlette.types import ASGIApp, Receive, Scope, Send
 
@@ -23,6 +25,7 @@ from .license_format import (
 
 logger = logging.getLogger(__name__)
 _CHECK_INTERVAL_SECONDS = 1
+_ONE_DAY = timedelta(days=1)
 
 
 class _LicenseState:
@@ -40,15 +43,46 @@ class _LicenseState:
         self.payload = None
         self.invalidated.set()
 
-    def current(self) -> LicensePayload:
+    def current(self, now: datetime | None = None) -> LicensePayload:
         if self.payload is None:
             raise LicenseError("No active license.")
-        if not self.issued_at <= datetime.now(timezone.utc) < self.expires_at:
+        if not self.issued_at <= (now or datetime.now(timezone.utc)) < self.expires_at:
             raise LicenseError("License is outside its validity period.")
         return self.payload
 
 
 _license = _LicenseState()
+
+
+class LicenseDetails(BaseModel):
+    issued_to: str
+    expires_at: datetime
+    remaining_days: int
+    # Preserve signed integers larger than JavaScript's exact numeric range.
+    limits: dict[str, str]
+    features: dict[str, bool]
+
+
+def get_license_details() -> LicenseDetails:
+    """Project the active license onto the fields shown to administrators."""
+    now = datetime.now(timezone.utc)
+    payload = _license.current(now)
+    expires_at = _license.expires_at
+    return LicenseDetails(
+        issued_to=payload.issued_to,
+        expires_at=expires_at,
+        remaining_days=ceil((expires_at - now) / _ONE_DAY),
+        limits={name: str(value) for name, value in payload.limits.items()},
+        features=payload.features,
+    )
+
+
+def license_unavailable_response() -> JSONResponse:
+    return JSONResponse(
+        {"detail": "Service license unavailable.", "code": "LICENSE_UNAVAILABLE"},
+        status_code=503,
+        headers={"Cache-Control": "no-store"},
+    )
 
 
 def require_limit(name: str) -> int:
@@ -159,10 +193,7 @@ class LicenseMiddleware:
             if scope["type"] == "websocket":
                 await send({"type": "websocket.close", "code": 1008})
             else:
-                response = JSONResponse(
-                    {"detail": "Service license unavailable.", "code": "LICENSE_UNAVAILABLE"},
-                    status_code=503,
-                )
+                response = license_unavailable_response()
                 await response(scope, receive, send)
             return
 

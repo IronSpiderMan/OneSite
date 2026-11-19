@@ -928,6 +928,8 @@ def phase_generate_aggregated(
     theme_name = resolve_theme(site_config)[0]["id"]
     visualizations = site_config.get("_visualizations", [])
     public_dashboard = site_config.get("_public_dashboard", {"enabled": False})
+    license_config = site_config.get("license")
+    licensing_enabled = bool((license_config or {}).get("enabled"))
     model_reports_enabled = any(model.get("reports") for model in api_models)
     import_export_models = [
         model
@@ -1441,6 +1443,16 @@ def phase_generate_aggregated(
         "builtin.dashboard": "/dashboard",
         "builtin.settings": "/settings",
     }
+    license_route_path = "/system/license"
+    if licensing_enabled:
+        if (
+            public_dashboard.get("enabled")
+            and public_dashboard["path"].rstrip("/").lower() == license_route_path
+        ):
+            raise ValueError(
+                f"public_dashboard.path conflicts with generated path '{license_route_path}'."
+            )
+        generated_route_paths["builtin.license"] = license_route_path
     if site_config.get("schedule", {}).get("enabled"):
         generated_route_paths["builtin.schedule-rules"] = "/schedules/rules"
     if site_config.get("agents"):
@@ -1478,7 +1490,9 @@ def phase_generate_aggregated(
         *generated_route_paths.values(),
     }
     for route in frontend_routes:
-        if route["path"] in reserved_route_paths:
+        if route["path"] in reserved_route_paths or (
+            licensing_enabled and route["path"].lower() == license_route_path
+        ):
             raise ValueError(
                 f"Frontend route '{route['id']}' conflicts with generated path "
                 f"'{route['path']}'. Use a CustomOverride for generated pages."
@@ -1605,6 +1619,7 @@ def phase_generate_aggregated(
             "reports_enabled": bool(report_models),
             "import_export_enabled": background_tasks_enabled,
             "public_dashboard": public_dashboard,
+            "licensing_enabled": licensing_enabled,
             "agents_enabled": bool(site_config.get("agents")),
             "tools_enabled": bool(tools),
             "scheduled_tasks_enabled": bool(scheduled_tasks),
@@ -1749,6 +1764,7 @@ def phase_generate_aggregated(
         frontend_features,
         tools,
         scheduled_tasks,
+        license_config=license_config,
     )
 
     # ── Background task handlers __init__.py ──

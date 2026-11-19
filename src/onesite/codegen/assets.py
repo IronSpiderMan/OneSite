@@ -705,6 +705,11 @@ def sync_frontend_assets(cwd: Path, site_config: Dict[str, Any]):
     # shared UI adapters and entry points without duplicating page templates.
     _sync_frontend_theme_assets(template_root, target_frontend_root, site_config)
 
+    generate_file(
+        "site_license.tsx.j2",
+        {"config": site_config},
+        target_frontend_root / "src" / "SiteLicense.tsx",
+    )
     generate_file("frontend_nginx.conf.j2", {"config": site_config}, target_frontend_root / "nginx.template.conf")
 
     # Sync runtime config files for container startup

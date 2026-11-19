@@ -18,7 +18,16 @@ from app.initial_data import init_data
 from app.resources import destroy_resources, init_resources
 {% set licensing_enabled = (config.get('license') or {}).get('enabled', false) %}
 {% if licensing_enabled %}
-from app.core.licensing import LicenseMiddleware, licensed_lifespan
+from fastapi import Depends, Response
+from app.core.deps import get_current_active_admin
+from app.core.licensing import (
+    LicenseDetails,
+    LicenseError,
+    LicenseMiddleware,
+    get_license_details,
+    license_unavailable_response,
+    licensed_lifespan,
+)
 {% endif %}
 {% if config.tracking_enabled %}
 from app.core.operation_tracking import OperationTrackingMiddleware
@@ -259,4 +268,28 @@ uploads_path.mkdir(parents=True, exist_ok=True)
 # Assuming /uploads prefix maps to settings.UPLOAD_DIR
 app.mount("/uploads", StaticFiles(directory=settings.UPLOAD_DIR), name="uploads")
 
+{% if licensing_enabled %}
+@app.get(f"{settings.API_V1_STR}/license/status", tags=["license"])
+async def license_status(response: Response) -> dict[str, str]:
+    # LicenseMiddleware has already verified that the site can accept requests.
+    response.headers["Cache-Control"] = "no-store"
+    return {"status": "active"}
+
+
+@app.get(
+    f"{settings.API_V1_STR}/license/details",
+    tags=["license"],
+    dependencies=[Depends(get_current_active_admin)],
+    response_model=LicenseDetails,
+)
+async def license_details(response: Response) -> LicenseDetails | Response:
+    try:
+        details = get_license_details()
+    except LicenseError:
+        return license_unavailable_response()
+    response.headers["Cache-Control"] = "no-store"
+    return details
+
+
+{% endif %}
 app.include_router(api_router, prefix=settings.API_V1_STR)

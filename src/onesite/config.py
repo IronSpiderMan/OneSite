@@ -769,13 +769,15 @@ class ScheduleConfig(_StrictConfigModel):
 
 
 class LicenseConfig(_StrictConfigModel):
-    """Trusted public keys and product ID for offline deployment licensing."""
+    """Offline deployment licensing and optional UI labels for signed entries."""
 
     model_config = ConfigDict(strict=True, hide_input_in_errors=True)
 
     enabled: bool = True
     product_id: Identifier | None = None
     public_keys: dict[Identifier, str] = Field(default_factory=dict)
+    limit_labels: dict[Identifier, dict[Literal["zh", "en"], str]] = Field(default_factory=dict)
+    feature_labels: dict[Identifier, dict[Literal["zh", "en"], str]] = Field(default_factory=dict)
 
     @model_validator(mode="after")
     def validate_public_keys(self) -> "LicenseConfig":
