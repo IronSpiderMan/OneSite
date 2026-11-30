@@ -171,10 +171,16 @@ def get_model_fields(
     is_notification_table = bool(model_site_props.get("is_notification_table", False))
     union_key = model_site_props.get("union_key", None)
     raw_importable = model_site_props.get("importable", False)
-    importable = isinstance(raw_importable, dict) or bool(raw_importable)
+    importable = (
+        raw_importable.get("inline_only") is not True
+        if isinstance(raw_importable, dict) else bool(raw_importable)
+    )
     import_key = model_site_props.get("import_key", None)
     raw_exportable = model_site_props.get("exportable", False)
-    exportable = isinstance(raw_exportable, dict) or bool(raw_exportable)
+    exportable = (
+        raw_exportable.get("inline_only") is not True
+        if isinstance(raw_exportable, dict) else bool(raw_exportable)
+    )
     tracked_operations = _normalize_tracked_operations(
         model_site_props.get("track"), model_name=model_cls.__name__
     )

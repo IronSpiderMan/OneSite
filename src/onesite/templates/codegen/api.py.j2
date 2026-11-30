@@ -4,12 +4,12 @@ from typing import List, Any, Optional, Annotated, Literal
 import json
 import uuid
 {% endif %}
-{% if model.importable %}
+{% if model.importable or model.import_template_file %}
 from pathlib import Path
 {% endif %}
 from datetime import date, datetime, timezone{% if model.fields | selectattr('ui_type', 'equalto', 'time') | list %}, time{% endif %}
 from fastapi import APIRouter, Depends, HTTPException, Query, Body{% if model.importable %}, UploadFile, File{% endif %}
-{% if model.is_notification_table or model.actions or model.importable or model.exportable or model.module_name == "user" or model.owner_field or model.has_read_resolvers or model.is_timescaledb or model.definition_binding_meta or model.reverse_definition_bindings or model.dict_key_reference_meta or model.inline_relations or model.m2m_fields or model.reverse_m2m or model.dashboard_metrics or model.reports %}
+{% if model.is_notification_table or model.actions or model.importable or model.exportable or model.import_template_file or model.module_name == "user" or model.owner_field or model.has_read_resolvers or model.is_timescaledb or model.definition_binding_meta or model.reverse_definition_bindings or model.dict_key_reference_meta or model.inline_relations or model.m2m_fields or model.reverse_m2m or model.dashboard_metrics or model.reports %}
 from app.models.user import User
 {% endif %}
 {% if model.is_notification_table or model.has_dynamic_action_states or model.reverse_foreign_keys %}
@@ -113,6 +113,8 @@ def _publish_{{ model.module_name }}_import(payload: dict) -> None:
     )
 
 
+{% endif %}
+{% if model.importable or model.import_template_file %}
 def _check_{{ model.module_name }}_import_permissions(current_user: User) -> str:
     """Return the caller's role after enforcing both import write operations."""
     raw_role = getattr(current_user, "role", "user")
@@ -126,7 +128,8 @@ def _check_{{ model.module_name }}_import_permissions(current_user: User) -> str
     return role
 
 
-{% if not model.is_timescaledb %}
+{% endif %}
+{% if model.importable and not model.is_timescaledb %}
 def _resolve_{{ model.module_name }}_import_scope(
     current_user: User, fixed_fields: str,
 ) -> tuple[str, dict, Any]:
@@ -161,7 +164,6 @@ def _resolve_{{ model.module_name }}_import_scope(
     return current_role, import_fixed_fields, scoped_owner_id
 
 
-{% endif %}
 {% endif %}
 
 {% if model.inline_relations %}
@@ -483,7 +485,7 @@ async def get_{{ model.lower_name }}_stats_filters(
 
 {% if not model.is_timescaledb %}
 {% if model.import_template_enabled %}
-{% if not model.exportable and not model.custom_importable %}
+{% if model.importable and not model.exportable and not model.custom_importable %}
 @router.get("/export/template", deprecated=True)
 {% endif %}
 @router.get("/import/template")
@@ -493,10 +495,14 @@ async def download_import_template(
     fixed_fields: str = Query("{}", description="Fixed field values for a scoped import"),
 ) -> Any:
     """Download a template for importing {{ model.name }} records."""
-    {% if model.custom_importable %}
+    {% if model.import_template_file %}
     from fastapi.responses import FileResponse
 
+    {% if model.importable %}
     _resolve_{{ model.module_name }}_import_scope(current_user, fixed_fields)
+    {% else %}
+    _check_{{ model.module_name }}_import_permissions(current_user)
+    {% endif %}
     filename = {{ model.import_template_filename | pprint }}
     path = Path(__file__).resolve().parents[2] / "import_templates" / "{{ model.module_name }}" / "template"
     if not path.is_file():

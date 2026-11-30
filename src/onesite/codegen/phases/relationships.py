@@ -732,23 +732,28 @@ def _resolve_import_export_config(
                 raise ValueError(
                     f"{model['name']}.{direction}able 'custom' must be a boolean"
                 )
+            inline_only = config.get("inline_only") is True
+            if custom and inline_only:
+                raise ValueError(f"{model['name']}.{direction}able cannot combine custom and inline_only")
             model[f"custom_{direction}able"] = custom
-            if direction == "import" and model.get("importable"):
+            if direction == "import" and (model.get("importable") or inline_only):
                 template_file = config.get("template_file")
                 if template_file is not None:
                     key = f"{model['name']}.importable.template_file"
-                    if not custom:
-                        raise ValueError(f"{key} requires custom=True")
+                    if not (custom or inline_only):
+                        raise ValueError(f"{key} requires custom=True or inline_only=True")
                     if not isinstance(template_file, str) or not template_file.strip():
                         raise ValueError(f"{key} must be a project-relative file path")
                     path = Path(template_file)
                     if path.anchor or not path.name or ".." in path.parts:
                         raise ValueError(f"{key} must be a project-relative file path")
+                    if inline_only and path.suffix.lower() not in {".csv", ".xlsx"}:
+                        raise ValueError(f"{key} must be a .csv or .xlsx file for inline imports")
                     model["import_template_file"] = path
                     model["import_template_filename"] = path.name
                 elif not custom:
                     model["import_template_filename"] = f"{model['module_name']}_template.csv"
-                model["import_template_enabled"] = not custom or template_file is not None
+                model["import_template_enabled"] = template_file is not None or (not custom and not inline_only)
                 model["import_template_in_toolbar"] = config.get("template_in_toolbar") is True
             selected, field_options = _configured_field_names(config)
             excluded = {str(name) for name in config.get("exclude_fields", [])}
@@ -805,7 +810,7 @@ def _resolve_import_export_config(
 
             # Import upsert cannot work without its matching column. Include it
             # automatically even when an allow-list accidentally omitted it.
-            if direction == "import" and model.get("importable") and model.get("import_key"):
+            if direction == "import" and (model.get("importable") or inline_only) and model.get("import_key"):
                 key = model["import_key"]
                 if key in fields_by_name and not any(item["name"] == key for item in io_fields):
                     io_fields.insert(0, {
@@ -912,6 +917,51 @@ def _resolve_import_export_config(
             if direction == "export":
                 model["export_reverse_fks"] = resolved_reverse_fks
                 model["export_selected_rows"] = custom and config.get("selected_rows") is True
+
+
+def _resolve_inline_io(relation: dict, child: ModelDefinition) -> None:
+    """Map the configured spreadsheet columns onto fields present in the form."""
+    inline_fields = {field["name"]: field for field in relation["inline_fields"]}
+    metadata: dict[str, Any] = {}
+    for direction in ("import", "export"):
+        config = _normalise_io_config(child, direction)
+        if config.get("enabled") is False or config.get("custom"):
+            continue
+
+        columns = []
+        for column in child.get(f"{direction}_fields", []):
+            name = column["name"]
+            if name not in inline_fields:
+                continue
+            value_type = inline_fields[name]["type"]
+            if column["kind"] == "fk":
+                # Inline editors submit identifiers, rather than lookup labels.
+                value_type = "str" if "str" in column["fk"]["target_id_type"] else "int"
+            columns.append({
+                "name": name,
+                "header": name if column["kind"] == "fk" else column["column_name"],
+                "type": value_type,
+                "permissions": column["field"].get("role_permissions") or {},
+            })
+
+        if direction == "import":
+            key = child.get("import_key")
+            if not any(column["name"] == key for column in columns):
+                if config.get("inline_only"):
+                    raise ValueError(
+                        f"{child['name']} needs an import_key present in the inline editor "
+                        f"for {relation['source_fk_field']}"
+                    )
+                continue
+            metadata.update(
+                importKey=key,
+                templateInToolbar=child.get("import_template_in_toolbar", False),
+            )
+            relation["inline_template_file"] = child.get("import_template_file") is not None
+        if columns:
+            metadata[f"{direction}Columns"] = columns
+    if metadata:
+        relation["inline_io"] = metadata
 
 
 def _apply_m2m_direction(
@@ -1449,6 +1499,11 @@ def phase_resolve_relationships(
     _resolve_import_export_config(models, model_map)
 
     for model in models:
+        if model.get("page_edit") and model.get("standalone", True):
+            for relation in model.get("reverse_foreign_keys", []):
+                if relation["display"] and relation["editor"] == "inline":
+                    _resolve_inline_io(relation, model_map[relation["source_model"]])
+
         model["inline_relations"] = [
             {
                 "kind": "reverse_fk",

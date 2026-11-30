@@ -578,6 +578,13 @@ import { get{{ model.name }}{{ rel.source_model }}s } from '../../services/{{ mo
 {% endif %}
 {% endfor %}
 {% endif %}
+{% set inline_io_tabs = model.reverse_foreign_keys | default([]) | selectattr('inline_io') | list %}
+{% if inline_io_tabs %}
+import { InlineRelationIO } from '../../components/ui/inline-relation-io';
+{% for rfk in inline_io_tabs | selectattr('inline_template_file') | unique(attribute='source_service') %}
+import { download{{ rfk.source_model }}Template } from '../../services/{{ rfk.source_service }}';
+{% endfor %}
+{% endif %}
 {% if model.reverse_foreign_keys %}
 {% for rfk in model.reverse_foreign_keys %}
 {% if rfk.editor == 'embedded' %}
@@ -784,7 +791,7 @@ const {{ model.name }}DetailPage: React.FC = () => {
     {% if model.page_edit %}
     const [isEditing, setIsEditing] = useState(false);
     const [isSaving, setIsSaving] = useState(false);
-    const { register, handleSubmit: handleEditSubmit, reset, setValue: setEditValue, control: editControl, watch: watchEdit } = useForm();
+    const { register, handleSubmit: handleEditSubmit, reset, setValue: setEditValue, {% if inline_io_tabs %}getValues: getEditValues, {% endif %}control: editControl, watch: watchEdit } = useForm();
     const editRootValue = watchEdit();
 
     {% for field in model.fields %}
@@ -1629,7 +1636,10 @@ const {{ model.name }}DetailPage: React.FC = () => {
             </div>
 
             {% if model.reverse_m2m or model.reverse_foreign_keys %}
-            <div className="flex shrink-0 gap-1 overflow-x-auto border-b" role="tablist" aria-label={t('common.related_information')}>
+            {% if inline_io_tabs %}
+            <div className="flex shrink-0 flex-wrap items-center justify-between gap-x-3 gap-y-1 border-b">
+            {% endif %}
+            <div className="flex {% if inline_io_tabs %}min-w-0 gap-1 overflow-x-auto{% else %}shrink-0 gap-1 overflow-x-auto border-b{% endif %}" role="tablist" aria-label={t('common.related_information')}>
                 <Button
                     type="button"
                     role="tab"
@@ -1672,6 +1682,27 @@ const {{ model.name }}DetailPage: React.FC = () => {
                 {% endif %}
                 {% endfor %}
             </div>
+            {% if inline_io_tabs %}
+            {% for rfk in inline_io_tabs %}
+            {isEditing && !isSaving && activeTab === 'reverse-fk-{{ rfk.name }}' && (
+                <InlineRelationIO
+                    key={id}
+                    name={{ rfk.source_service | tojson }}
+                    config={ {{ rfk.inline_io | tojson }} }
+                    schema={ {{ rfk.inline_schema | tojson }} }
+                    role={userRole}
+                    permissions={( {{ rfk.role_permissions | tojson }} as Record<string, string>)[userRole] || ''}
+                    removePermission="{{ 'd' if rfk.on_remove == 'delete' else 'u' }}"
+                    getRows={() => getEditValues('{{ rfk.write_name }}')}
+                    setRows={(rows) => setEditValue('{{ rfk.write_name }}', rows, { shouldDirty: true })}
+                    {% if rfk.inline_template_file %}
+                    downloadTemplate={() => download{{ rfk.source_model }}Template()}
+                    {% endif %}
+                />
+            )}
+            {% endfor %}
+            </div>
+            {% endif %}
             {% endif %}
 
             <div

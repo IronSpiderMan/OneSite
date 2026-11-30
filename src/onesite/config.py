@@ -438,10 +438,12 @@ class ImportExportConfig(_ConfigModel):
     foreign_keys: dict[str, str] = Field(default_factory=dict)
     reverse_foreign_keys: dict[str, str] = Field(default_factory=dict)
     m2m: dict[str, str] = Field(default_factory=dict)
-    # File offered for custom imports, relative to the project root.
+    # File offered for custom or inline-only imports, relative to the project root.
     template_file: str | None = None
-    # Also offer the import template in the list toolbar.
+    # Also offer the import template in the toolbar.
     template_in_toolbar: bool = False
+    # Enable spreadsheet exchange only inside a parent's inline editor.
+    inline_only: bool = False
 
 
 class MultiDisplayFieldConfig(_ConfigModel):

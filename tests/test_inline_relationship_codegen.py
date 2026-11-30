@@ -495,3 +495,42 @@ def test_nullify_requires_a_nullable_reverse_foreign_key():
 
     with pytest.raises(ValueError, match="foreign key is not Optional"):
         phase_resolve_relationships(models)
+
+
+@pytest.mark.parametrize("custom_template", [None, "app/import_templates/field-list.xlsx"])
+def test_inline_only_spreadsheet_controls(monkeypatch, custom_template):
+    from onesite.config import EditMode, ImportExportConfig, OneSiteConfig
+
+    monkeypatch.setattr(InlineA, "__onesite__", OneSiteConfig(edit_mode=EditMode.PAGE_EDIT), raising=False)
+    monkeypatch.setattr(InlineB, "__onesite__", OneSiteConfig(
+        standalone=False,
+        import_key="title",
+        importable=ImportExportConfig(
+            inline_only=True,
+            template_in_toolbar=True,
+            template_file=custom_template,
+        ),
+        exportable=ImportExportConfig(inline_only=True, fields=["title", "amount"]),
+    ))
+
+    models = _models()
+    parent, child = models["InlineA"], models["InlineB"]
+    relation = next(rel for rel in parent.reverse_foreign_keys if rel["source_model"] == "InlineB")
+    config = relation["inline_io"]
+    assert config["importKey"] == "title"
+    assert config["templateInToolbar"]
+    assert {col["name"] for col in config["importColumns"]} == {"title", "region_id", "amount"}
+    assert {col["name"] for col in config["exportColumns"]} == {"title", "amount"}
+
+    detail = _template("frontend_page_detail.tsx.j2").render(model=parent)
+    api = _template("api.py.j2").render(model=child)
+    service = _template("frontend_service.ts.j2").render(model=child)
+    ast.parse(api)
+    assert "<InlineRelationIO" in detail
+    assert "getEditValues('inline_bs')" in detail
+    assert "setEditValue('inline_bs', rows, { shouldDirty: true })" in detail
+    assert '@router.post("/import")' not in api
+    assert '@router.post("/export")' not in api
+    assert ('@router.get("/import/template")' in api) == bool(custom_template)
+    assert ("downloadInlineBTemplate" in detail) == bool(custom_template)
+    assert ("export const downloadInlineBTemplate" in service) == bool(custom_template)

@@ -153,7 +153,7 @@ const normalizeJsonFieldValue = (field: JsonFieldSchema, value: any, rootValue?:
 }
 
 /** Remove stale values from child fields that no longer match their controller. */
-const normalizeJsonModelValue = (schema: JsonModelSchema, value: any, rootValue?: Record<string, any>) => {
+export const normalizeJsonModelValue = (schema: JsonModelSchema, value: any, rootValue?: Record<string, any>) => {
   const source = value && typeof value === "object" && !Array.isArray(value) ? value : {}
   const result: Record<string, any> = { ...source }
   for (const field of schema.fields) {

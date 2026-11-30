@@ -312,6 +312,8 @@ export const import{{ model.name }}s = async (file: File): Promise<ImportResult>
 {% endif %}
 {% endif %}
 
+{% endif %}
+
 {% if model.import_template_enabled %}
 export const download{{ model.name }}Template = async (fixedFields: Record<string, any> = {}): Promise<void> => {
     const response = await request.get<Blob>(`${API_URL}/import/template`, {
@@ -343,7 +345,6 @@ export const download{{ model.name }}Template = async (fixedFields: Record<strin
         window.setTimeout(() => URL.revokeObjectURL(url), 0);
     }
 };
-{% endif %}
 {% endif %}
 {% endif %}
 
