@@ -23,4 +23,6 @@ window.__ENV__ = {
 };
 EOF
 
+chmod 0644 /usr/share/nginx/html/config.js
+
 exec nginx -g "daemon off;"
