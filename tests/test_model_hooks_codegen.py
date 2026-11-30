@@ -2,8 +2,11 @@
 
 import asyncio
 import importlib.util
+import os
 from pathlib import Path
+import subprocess
 import sys
+import textwrap
 from types import ModuleType
 from typing import Optional
 
@@ -16,6 +19,8 @@ from onesite.codegen.phases.introspect_models import (
     _build_model_dict,
     _validate_service_hooks,
 )
+
+from onesite.codegen.pipeline import generate_code
 
 
 class HookedRecord(SQLModel, table=True):
@@ -83,6 +88,98 @@ def test_regular_crud_and_service_render_with_transaction_boundaries():
     assert '"on_after_commit_bulk_delete"' in service
     assert 'operation="bulk_delete"' in service
     assert "publish_model_background_hook" not in service
+
+
+def test_generated_notification_pushes_committed_rows(tmp_path, monkeypatch):
+    source = tmp_path / "app/models/notification.py"
+    source.parent.mkdir(parents=True)
+    source.write_text(
+        (Path(__file__).parents[1] / "examples/onesite_full_test/models/notification.py").read_text()
+    )
+    (tmp_path / "site_config.py").write_text(
+        "from onesite.config import SiteConfig\n"
+        "config = SiteConfig(project_name='notifications')\n"
+    )
+    monkeypatch.chdir(tmp_path)
+    generate_code()
+
+    backend = tmp_path / "generated/backend"
+    result = subprocess.run(
+        [sys.executable, "-B", "-c", textwrap.dedent('''
+            import asyncio
+            from unittest.mock import patch
+
+            from sqlmodel import SQLModel
+            from sqlmodel.ext.asyncio.session import AsyncSession
+
+            from app.core.db import engine, register_models
+            from app.core.ws import manager
+            from app.models.notification import Notification
+            from app.models.user import User
+            from app.schemas.notification import NotificationCreate
+            from app.services.notification import service
+
+            async def main():
+                register_models()
+                async with engine.begin() as connection:
+                    await connection.run_sync(SQLModel.metadata.create_all)
+
+                pushes = []
+
+                async def record_push(payload, user_id):
+                    async with AsyncSession(engine) as reader:
+                        data = payload["data"]
+                        row = await reader.get(Notification, data["id"])
+                        assert row.user_id == user_id
+                        assert payload == {"type": "notification", "data": {
+                            "id": row.id, "title": row.title, "summary": row.summary,
+                            "created_at": row.created_at.isoformat(), "is_read": row.is_read,
+                        }}
+                        pushes.append((row.title, user_id))
+
+                async with AsyncSession(engine, expire_on_commit=False) as session:
+                    users = [
+                        User(email=f"test-{i}@example.test", hashed_password="unused", is_active=i < 2)
+                        for i in range(3)
+                    ]
+                    session.add_all(users)
+                    await session.commit()
+                    first, second, _ = [user.id for user in users]
+
+                with patch.object(manager, "send_personal_message", record_push):
+                    async with AsyncSession(engine, expire_on_commit=False) as session:
+                        with patch.object(service, "push_created", wraps=service.push_created) as push:
+                            await service.create(
+                                session, NotificationCreate(title="personal", summary="one", user_id=first)
+                            )
+                            await service.create(
+                                session, NotificationCreate(title="broadcast", summary="two")
+                            )
+                            assert push.await_count == 3
+
+                    async with AsyncSession(engine, expire_on_commit=False) as session, session.begin():
+                        row = Notification(title="external", summary="three", user_id=second)
+                        session.add(row)
+                    await service.push_created(row)
+
+                assert sorted(pushes) == sorted([
+                    ("personal", first), ("broadcast", first),
+                    ("broadcast", second), ("external", second),
+                ])
+
+            async def run():
+                try:
+                    await main()
+                finally:
+                    await engine.dispose()
+
+            asyncio.run(run())
+        ''')],
+        cwd=backend,
+        env={**os.environ, "PYTHONPATH": "", "DATABASE_URI": "sqlite:///./notification-test.db"},
+        capture_output=True, text=True, timeout=60,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
 
 
 def test_external_resource_service_uses_standard_crud_transaction():
