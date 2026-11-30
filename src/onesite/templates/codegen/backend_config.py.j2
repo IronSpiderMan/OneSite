@@ -1,10 +1,14 @@
+{% set licensing_enabled = (config.get('license') or {}).get('enabled', false) %}
 from pydantic_settings import BaseSettings
 from typing import Optional, List, Any
 from pydantic import field_validator
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+{% if licensing_enabled %}
+
+from .license_format import Identifier
+{% endif %}
 
 class Settings(BaseSettings):
-    {% set licensing_enabled = (config.get('license') or {}).get('enabled', false) %}
     PROJECT_NAME: str = "{{ config.project_name }}"
     API_V1_STR: str = "/api/v1"
     SECRET_KEY: str = "{{ config.secret_key }}"
@@ -26,6 +30,7 @@ class Settings(BaseSettings):
     {% if licensing_enabled %}
     LICENSE_FILE: str = "license.json"
     LICENSE_MACHINE_ID_FILE: str = "/etc/machine-id"
+    LICENSE_PRODUCT_ID: Identifier = {{ config.license.product_id | tojson }}
     {% endif %}
 
     # Optional external RTSP-to-HLS gateway; OneSite does not manage MediaMTX.
@@ -68,7 +73,7 @@ class Settings(BaseSettings):
     {% if config.extra %}
     # Custom extra config from site_config.json
     {% for key, value in config.extra.items() %}
-    {% if key != "TIMEZONE" and (key != "CAPABILITY_SECRET_KEY" or not config.get('_capability_kinds')) and (not licensing_enabled or key not in ('LICENSE_FILE', 'LICENSE_MACHINE_ID_FILE')) %}
+    {% if key != "TIMEZONE" and (key != "CAPABILITY_SECRET_KEY" or not config.get('_capability_kinds')) and (not licensing_enabled or key not in ('LICENSE_FILE', 'LICENSE_MACHINE_ID_FILE', 'LICENSE_PRODUCT_ID')) %}
     {{ key }}: {% if value is string %}str{% elif value is integer %}int{% elif value is float %}float{% elif value is boolean %}bool{% else %}Any{% endif %} = {% if value is boolean %}{{ value | string | capitalize }}{% else %}{{ value | tojson }}{% endif %}
     {% endif %}
     {% endfor %}

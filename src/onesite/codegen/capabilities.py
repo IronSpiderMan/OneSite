@@ -151,6 +151,7 @@ def _compile_universal(model, mapper, config, path):
         entry.update(
             selector_field=selector,
             selector_values=sorted(matches),
+            shared_fields=sorted(set(config.shared_fields)),
             required_fields=[entry["fields"][name] for name in spec.fields if name not in spec.nullable_fields],
         )
         branches.append(entry)
@@ -211,12 +212,18 @@ def _validate_universal_columns(model, mapper, compiled, branches, path, *, cove
         raise ValueError(f"{path}.selector_field: {selector!r} cannot also be a mapped connection field")
 
     branch_fields = [set(entry["fields"].values()) for entry in branches]
-    always_active = {
+    mapped_fields = set.union(*branch_fields)
+    shared_fields = set(branches[0]["shared_fields"])
+    credentials = {entry["fields"][entry["credential"]] for entry in branches if entry["credential"]}
+    invalid_fields = shared_fields - (mapped_fields - credentials)
+    if invalid_fields:
+        raise ValueError(f"{path}.shared_fields must name mapped non-credential fields: {', '.join(sorted(invalid_fields))}")
+    always_active = shared_fields | {
         name for entry in compiled if "selector_field" not in entry for name in entry["fields"].values()
     }
     if covers_all_values:
         always_active.update(set.intersection(*branch_fields))
-    for name in sorted(set.union(*branch_fields) - always_active):
+    for name in sorted(mapped_fields - always_active):
         model_field, column = _model_column(model, mapper, name, path)
         _, optional = _unwrap_optional(model_field.annotation)
         if model_field.is_required() or (model_field.default is None and not (optional and column.nullable)):

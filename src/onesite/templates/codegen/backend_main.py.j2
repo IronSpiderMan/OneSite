@@ -219,7 +219,7 @@ async def application_lifespan(app: FastAPI):
         lifespan(app),
         license_file=Path(settings.LICENSE_FILE),
         machine_id_file=Path(settings.LICENSE_MACHINE_ID_FILE),
-        product_id={{ config.license.product_id | tojson }},
+        product_id=settings.LICENSE_PRODUCT_ID,
         public_keys={{ config.license.public_keys | tojson }},
     ):
         yield

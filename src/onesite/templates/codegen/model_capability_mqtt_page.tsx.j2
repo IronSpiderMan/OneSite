@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Link, useParams } from 'react-router-dom';
+import { useLocation, useNavigate, useParams } from 'react-router-dom';
 import request from '../../utils/request';
 import MqttCapability from './MqttCapability';
 
@@ -14,11 +14,21 @@ type Props = {
 export default function MqttCapabilityPage({ model, allowedRoles, modelPermissions, selector }: Props) {
     const { t } = useTranslation();
     const { id } = useParams();
+    const { state } = useLocation();
+    const navigate = useNavigate();
     const role = localStorage.getItem('user_role') || 'user';
     const allowed = allowedRoles.includes(role) && Boolean(modelPermissions[role]?.includes('r'));
     const record = encodeURIComponent(id ?? '');
     const recordPath = `/${model}s/${record}`;
     const [check, setCheck] = useState<{ path: string; status: 'active' | 'inactive' | 'error' }>();
+
+    const backToRecord = () => {
+        if (state?.fromRecordDetail === true) {
+            navigate(-1);
+            return;
+        }
+        navigate(recordPath, { replace: true, state: { returnToModelList: true } });
+    };
 
     useEffect(() => {
         if (!id || !allowed || !selector) return;
@@ -43,7 +53,7 @@ export default function MqttCapabilityPage({ model, allowedRoles, modelPermissio
     const status = selector ? (check?.path === recordPath ? check.status : 'loading') : 'active';
     return (
         <div className="space-y-4">
-            <Link className="text-sm underline" to={recordPath}>{t('capabilities.back_to_record')}</Link>
+            <button type="button" className="text-sm underline" onClick={backToRecord}>{t('capabilities.back_to_record')}</button>
             {status === 'loading' && <p role="status">{t('common.loading')}</p>}
             {status === 'inactive' && <p role="alert">{t('capabilities.inactive')}</p>}
             {status === 'error' && <p role="alert">{t('capabilities.denied')}</p>}

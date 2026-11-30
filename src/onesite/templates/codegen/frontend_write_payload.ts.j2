@@ -6,6 +6,10 @@
     for (const field of conditionalCapabilityFields) {
       if (!capabilityFieldVisible(field, selector)) delete payload[field];
     }
+    {% set selector_field = universal_capabilities[0].selector_field %}
+    {% for field in model.fields if field.visible_when and selector_field in field.visible_when %}
+    if (!({{ field.visible_when[selector_field] | tojson }} as unknown[]).includes(selector)) delete payload[{{ field.name | tojson }}];
+    {% endfor %}
     {% endif %}
     {% for field in model.fields if field.capability_secret %}
     {% if universal_capabilities %}delete payload.__clear_{{ field.name }};{% endif %}

@@ -473,7 +473,8 @@ hasFieldPerm('{{ field.name }}', 'u'){% if field.name == model.owner_field %} &&
 )
 {%- endmacro %}
 import React, { useEffect, useState, useRef } from 'react';
-import { useParams, useNavigate, useSearchParams } from 'react-router-dom';
+{% set has_mqtt_capability = model.capabilities | default([]) | selectattr('kind', 'equalto', 'mqtt_broker') | list %}
+import { useParams, useNavigate, useSearchParams{% if has_mqtt_capability %}, useLocation{% endif %} } from 'react-router-dom';
 {% set has_database_capability = model.capabilities | default([]) | selectattr('kind', 'equalto', 'database') | list %}
 {% for capability in model.capabilities | default([]) if capability.kind != 'mqtt_broker' %}
 import {{ capability.component }} from '../../components/capabilities/{{ capability.component }}';
@@ -619,6 +620,18 @@ const {{ model.name }}DetailPage: React.FC = () => {
     const { id } = useParams<{ id: string }>();
     const [searchParams] = useSearchParams();
     const navigate = useNavigate();
+    {% if has_mqtt_capability %}
+    const { key, state } = useLocation();
+    {% endif %}
+    const goBack = () => {
+        {% if has_mqtt_capability %}
+        if (key === 'default' || state?.returnToModelList === true) {
+            navigate('/{{ model.module_name }}s');
+            return;
+        }
+        {% endif %}
+        navigate(-1);
+    };
     const { fetchItem, runAction, currentItem, loading{% if model.page_edit %}, updateItem{% endif %} } = use{{ model.name }}Store();
     const userRole = (localStorage.getItem('user_role') || 'user') as 'user' | 'admin' | 'developer';
     const rolePermissions: Record<string, string> = {{ model.role_permissions | tojson }};
@@ -1322,7 +1335,7 @@ const {{ model.name }}DetailPage: React.FC = () => {
         return (
             <div className="flex flex-col items-center justify-center space-y-4">
                 <div className="text-xl font-semibold">Item not found</div>
-                <Button onClick={() => navigate(-1)}>Go Back</Button>
+                <Button onClick={goBack}>Go Back</Button>
             </div>
         );
     }
@@ -1439,7 +1452,7 @@ const {{ model.name }}DetailPage: React.FC = () => {
         >
             <div className="flex shrink-0 flex-wrap items-center justify-between gap-3" data-page-region="page-header">
               <div className="flex min-w-0 items-center space-x-4">
-                <Button variant="ghost" size="icon" onClick={() => navigate(-1)}>
+                <Button variant="ghost" size="icon" aria-label={t('common.back')} onClick={goBack}>
                     <ArrowLeft className="h-4 w-4" />
                 </Button>
                 <h1 className="text-3xl font-bold tracking-tight">{t('models.{{ model.module_name }}.name')} {% if model.page_edit %}{isEditing ? t('common.edit') : t('common.details')}{% else %}{t('common.details')}{% endif %}</h1>
@@ -1478,7 +1491,7 @@ const {{ model.name }}DetailPage: React.FC = () => {
                     {% if capability.selector_field is defined %}&& capabilityForValue(currentItem.{{ capability.selector_field }})?.kind === {{ capability.kind | tojson }}{% endif %}
                     {% if model.page_edit %} && !isEditing{% endif %} && (
                     {% if capability.kind == 'mqtt_broker' %}
-                    <Button size="sm" variant="outline" onClick={() => navigate(`/{{ model.module_name }}s/${encodeURIComponent(id)}/mqtt`)}>
+                    <Button size="sm" variant="outline" onClick={() => navigate(`/{{ model.module_name }}s/${encodeURIComponent(id)}/mqtt`, { state: { fromRecordDetail: true } })}>
                         {t('capabilities.mqtt_subscribe')}
                     </Button>
                     {% elif capability.kind == 'database' %}

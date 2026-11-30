@@ -16,6 +16,7 @@ services:
       {% if licensing_enabled %}
       - LICENSE_FILE=/run/onesite/license/license.json
       - LICENSE_MACHINE_ID_FILE=/run/onesite/machine-id
+      - LICENSE_PRODUCT_ID=${LICENSE_PRODUCT_ID:-{{ config.license.product_id }}}
       {% endif %}
       {% set agent = config.get('agents', {}).values() | rejectattr('connection_provider') | first | default(none) %}
       {% if agent is not none %}

@@ -226,6 +226,20 @@ def test_all_capabilities_are_generated(generated):
     assert "onesite.config" not in (backend / "app/models/connections.py").read_text()
 
 
+def test_mqtt_back_navigation_preserves_the_original_detail_history(generated):
+    frontend = generated / "frontend/src"
+    detail = (frontend / "pages/gateway/detail.tsx").read_text()
+    mqtt = (frontend / "components/capabilities/MqttCapabilityPage.tsx").read_text()
+
+    assert "/mqtt`, { state: { fromRecordDetail: true } }" in detail
+    assert "if (state?.fromRecordDetail === true) {\n            navigate(-1);" in mqtt
+    assert "onClick={backToRecord}" in mqtt
+    assert "navigate(recordPath, { replace: true, state: { returnToModelList: true } });" in mqtt
+    assert "if (key === 'default' || state?.returnToModelList === true) {" in detail
+    assert "navigate('/gateways');" in detail
+    assert detail.count("onClick={goBack}") == 2
+
+
 def test_generated_credentials_and_record_operation_permissions(generated, monkeypatch):
     monkeypatch.setenv("CAPABILITY_SECRET_KEY", "runtime-test-key-only-000000000000000")
     scenario = Path(__file__).resolve().parent / "support/capability_scenario.py"

@@ -26,7 +26,8 @@
     },
     {% endfor %}
   ];
-  const standaloneCapabilityFields = new Set<string>([
+  const alwaysVisibleCapabilityFields = new Set<string>([
+    ...{{ universal_capabilities[0].shared_fields | tojson }},
     {% for capability in standalone %}
     ...{{ capability.fields.values() | list | tojson }},
     {% endfor %}
@@ -37,7 +38,7 @@
     {% endfor %}
   ]);
   const conditionalCapabilityFields = new Set(capabilityBranches.flatMap(branch => branch.fields)
-    .filter(field => !standaloneCapabilityFields.has(field)));
+    .filter(field => !alwaysVisibleCapabilityFields.has(field)));
   const capabilityForValue = (value: unknown) => typeof value === 'string'
     ? capabilityBranches.find(branch => branch.values.includes(value))
     : undefined;

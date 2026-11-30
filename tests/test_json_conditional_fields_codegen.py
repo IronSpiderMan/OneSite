@@ -172,6 +172,8 @@ def test_root_field_controls_json_children_in_frontend_and_backend(monkeypatch):
         type="password", properties={"a": "stale", "b": "stale", "c": "c", "d": "d"}
     )
     assert password_value.properties.model_dump(exclude_none=True) == {"c": "c", "d": "d"}
+    optional_value = create_schema(type="password", properties={})
+    assert optional_value.properties.model_dump(exclude_none=True) == {}
 
 
 def test_root_condition_rejects_unknown_top_level_field():

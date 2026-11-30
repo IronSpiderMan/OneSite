@@ -66,7 +66,10 @@ def _normalize_conditional_json_object(
         if not name:
             continue
         visible = _matches_json_condition(result, root, field.get("visibleWhen"))
-        required = _matches_json_condition(result, root, field.get("requiredWhen"))
+        required_when = field.get("requiredWhen")
+        required = field.get("required") or (
+            required_when and _matches_json_condition(result, root, required_when)
+        )
         if visible is False:
             if field.get("clearWhenHidden"):
                 result.pop(name, None)

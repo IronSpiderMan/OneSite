@@ -16,6 +16,7 @@ from onesite.main import app
 
 def test_offline_license_workflow(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("LICENSE_PRODUCT_ID", raising=False)
     machine_id = tmp_path / "machine-id"
     original_machine_id = "0123456789abcdef0123456789abcdef"
     machine_id.write_text(original_machine_id + "\n")
@@ -52,6 +53,16 @@ def test_offline_license_workflow(tmp_path, monkeypatch):
         input="test-password\n",
     )
     license_file = tmp_path / "license.json"
+    deployment_product_id = "org.example.deployment"
+    deployment_license = tmp_path / "deployment-license.json"
+    command(
+        "request", "--product-id", deployment_product_id, "--out", "deployment-request.json",
+    )
+    command(
+        "issue", "--request", "deployment-request.json", "--private-key", private_key.name,
+        "--key-id", "primary", "--issued-to", "Customer B", "--expires-at", expires_at,
+        "--out", str(deployment_license), input="test-password\n",
+    )
 
     Path("site_config.py").write_text(dedent("""\
         from pathlib import Path
@@ -127,6 +138,7 @@ def test_offline_license_workflow(tmp_path, monkeypatch):
         from app.core.licensing import feature_enabled, require_limit
         from app.core.ws import manager
 
+        assert settings.LICENSE_PRODUCT_ID == "org.example.licensed"
         app = main.app
         business_stopped = Event()
         destroy_resources = main.destroy_resources
@@ -251,29 +263,64 @@ def test_offline_license_workflow(tmp_path, monkeypatch):
             licensing.datetime = FutureDateTime
             assert client.get("/api/v1/openapi.json").status_code == 503
     """)
+    backend_env = {
+        **os.environ,
+        "LICENSE_FILE": str(license_file),
+        "LICENSE_MACHINE_ID_FILE": str(machine_id),
+    }
     checked = subprocess.run(
         [sys.executable, "-c", script],
         cwd=backend,
-        env={
-            **os.environ,
-            "LICENSE_FILE": str(license_file),
-            "LICENSE_MACHINE_ID_FILE": str(machine_id),
-        },
+        env=backend_env,
         capture_output=True,
         text=True,
         timeout=35,
     )
     assert checked.returncode == 0, checked.stdout + checked.stderr
 
+    override_script = dedent("""\
+        from pathlib import Path
+        import sys
+
+        import pytest
+        from fastapi.testclient import TestClient
+
+        from app.core.config import settings
+        from app.core.license_format import LicenseError
+        from app.main import app
+
+        with pytest.raises(LicenseError, match="License product does not match this project"):
+            with TestClient(app):
+                pass
+
+        Path(settings.LICENSE_FILE).write_bytes(Path(sys.argv[1]).read_bytes())
+        with TestClient(app) as client:
+            response = client.get("/api/v1/license/status")
+            assert response.status_code == 200, response.text
+            assert response.json() == {"status": "active"}
+    """)
+    overridden = subprocess.run(
+        [sys.executable, "-c", override_script, str(deployment_license)],
+        cwd=backend,
+        env={**backend_env, "LICENSE_PRODUCT_ID": deployment_product_id},
+        capture_output=True,
+        text=True,
+        timeout=35,
+    )
+    assert overridden.returncode == 0, overridden.stdout + overridden.stderr
+
 
 def test_compose_mounts_host_identity_and_license_only_when_enabled():
     template = create_template_environment().get_template("docker-compose.yml.j2")
     config = {"allowed_origins": []}
-    assert "machine-id" not in template.render(config=config)
+    unlicensed_compose = template.render(config=config)
+    assert "machine-id" not in unlicensed_compose
+    assert "LICENSE_PRODUCT_ID" not in unlicensed_compose
 
-    config["license"] = {"enabled": True}
+    config["license"] = {"enabled": True, "product_id": "org.example.licensed"}
     compose = template.render(config=config)
     assert "source: /etc/machine-id\n        target: /run/onesite/machine-id\n        read_only: true" in compose
     assert "source: ./license\n        target: /run/onesite/license\n        read_only: true" in compose
     assert "LICENSE_FILE=/run/onesite/license/license.json" in compose
+    assert "LICENSE_PRODUCT_ID=${LICENSE_PRODUCT_ID:-org.example.licensed}" in compose
     assert "API_URL=/api/v1" in compose

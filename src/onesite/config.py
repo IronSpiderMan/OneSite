@@ -582,6 +582,9 @@ class UniversalCapabilityConfig(_StrictConfigModel):
     kind: Literal[CapabilityKind.UNIVERSAL]
     selector_field: str
     branches: dict[str, CapabilityBranchConfig] = Field(min_length=1)
+    shared_fields: list[str] = Field(
+        default_factory=list, description="Mapped connection fields available for all selector values."
+    )
 
 
 ModelCapabilityConfig = Annotated[CapabilityConfig | UniversalCapabilityConfig, Field(discriminator="kind")]

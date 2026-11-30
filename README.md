@@ -1643,6 +1643,12 @@ Replace the file and restart the backend to activate a renewal. A host with
 a different machine ID needs a new request. Cloned systems must have distinct
 machine IDs for machine binding to distinguish them.
 
+Set `LICENSE_PRODUCT_ID` in the backend environment to select a product ID for
+the deployment. The generated Compose file reads this variable from the shell or
+the Compose `.env` file. The default is `LicenseConfig.product_id` from
+`site_config.py`. Use the same product ID when requesting the license, and sign
+it with a key trusted by the backend image.
+
 When licensing is enabled, admins and developers can open **System → Site license**
 to view the status, licensee, and expiration time. The page groups the limits and
 feature flags from the signed license into collapsible lists and omits empty groups.
