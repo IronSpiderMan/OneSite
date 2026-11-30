@@ -2,9 +2,19 @@
           <div className="flex flex-wrap items-center gap-2">
             {% if model.importable %}
             {hasPermission('c') && hasPermission('u') && (
+              {% if model.import_template_enabled and model.import_template_in_toolbar %}
+              <>
+              {% endif %}
               <Button size={embedded ? 'sm' : 'default'} variant="outline" onClick={handleImportClick}>
                 <Upload className="mr-2 h-4 w-4" /> {t('common.import', 'Import')}
               </Button>
+              {% if model.import_template_enabled and model.import_template_in_toolbar %}
+              <Button type="button" size={embedded ? 'sm' : 'default'} variant="outline" onClick={handleDownloadTemplate} disabled={isDownloadingTemplate}>
+                {isDownloadingTemplate ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Download className="mr-2 h-4 w-4" />}
+                {t('import.download_template', 'Download import template')}
+              </Button>
+              </>
+              {% endif %}
             )}
             {% endif %}
             {% if model.exportable %}

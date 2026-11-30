@@ -440,6 +440,8 @@ class ImportExportConfig(_ConfigModel):
     m2m: dict[str, str] = Field(default_factory=dict)
     # File offered for custom imports, relative to the project root.
     template_file: str | None = None
+    # Also offer the import template in the list toolbar.
+    template_in_toolbar: bool = False
 
 
 class MultiDisplayFieldConfig(_ConfigModel):

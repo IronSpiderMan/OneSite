@@ -749,6 +749,7 @@ def _resolve_import_export_config(
                 elif not custom:
                     model["import_template_filename"] = f"{model['module_name']}_template.csv"
                 model["import_template_enabled"] = not custom or template_file is not None
+                model["import_template_in_toolbar"] = config.get("template_in_toolbar") is True
             selected, field_options = _configured_field_names(config)
             excluded = {str(name) for name in config.get("exclude_fields", [])}
             fk_config = _relation_mapping(config, "foreign_keys", "fk_fields", "fks")

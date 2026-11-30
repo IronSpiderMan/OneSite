@@ -251,6 +251,7 @@ def test_import_template_download_and_sync(tmp_path, monkeypatch):
         class CustomImportItem(SQLModel, table=True):
             __onesite__ = OneSiteConfig(importable=ImportExportConfig(
                 custom=True, template_file="app/import_templates/设备模板.xlsx",
+                template_in_toolbar=True,
             ))
             id: int | None = Field(default=None, primary_key=True)
             name: str
@@ -268,6 +269,18 @@ def test_import_template_download_and_sync(tmp_path, monkeypatch):
     synced = sync_project()
     assert synced.returncode == 0, synced.stdout + synced.stderr
     backend = project / "generated/backend"
+    pages = project / "generated/frontend/src/pages"
+    toolbar_custom, modal_custom = (pages / "custom_import_item/index.tsx").read_text().split(
+        "{/* Import Modal */}", 1,
+    )
+    toolbar_standard, modal_standard = (pages / "standard_import_item/index.tsx").read_text().split(
+        "{/* Import Modal */}", 1,
+    )
+    button = "onClick={handleDownloadTemplate}"
+    assert toolbar_custom.count(button) == 2
+    assert button in modal_custom
+    assert button not in toolbar_standard
+    assert button in modal_standard
     packaged = backend / "app/import_templates/custom_import_item/template"
     assert packaged.read_bytes() == workbook.read_bytes()
     dockerfile = backend / "Dockerfile"
