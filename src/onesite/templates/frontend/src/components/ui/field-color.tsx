@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react';
+import { cn } from '../../lib/utils';
 
 export const FIELD_COLORS = {
   gray: 'text-gray-700 dark:text-gray-300 bg-gray-50 dark:bg-gray-950/40 border-gray-200 dark:border-gray-800',
@@ -62,15 +63,28 @@ export function resolveFieldColor(config: FieldColorConfig, field: string, recor
   return config.default;
 }
 
-export function FieldColor({ config, field, record, canRead, badge = false, children }: {
+export function FieldColor({ config, field, record, canRead, badge = false, truncate = false, children }: {
   config?: FieldColorConfig | null; field: string; record: Record<string, unknown>;
-  canRead: (field: string) => boolean; badge?: boolean; children: ReactNode;
+  canRead: (field: string) => boolean; badge?: boolean; truncate?: boolean; children: ReactNode;
 }) {
   const color = config ? resolveFieldColor(config, field, record, canRead) : undefined;
   const classes = color ? FIELD_COLORS[color] : '';
-  return <span className={badge
+  const colorClassName = badge
     ? `inline-flex items-center rounded-full border px-2.5 py-0.5 text-xs font-semibold ${color ? classes : 'bg-muted text-foreground'}`
-    : classes.split(' ').filter(value => value.startsWith('text-') || value.startsWith('dark:text-')).join(' ')}>{children}</span>;
+    : classes.split(' ').filter(value => value.startsWith('text-') || value.startsWith('dark:text-')).join(' ');
+
+  return (
+    <span
+      className={cn(
+        colorClassName,
+        truncate && 'max-w-[250px] truncate',
+        truncate && (badge ? 'inline-block align-middle' : 'block'),
+      )}
+      title={truncate && typeof children === 'string' ? children : undefined}
+    >
+      {children}
+    </span>
+  );
 }
 
 export function resolveRowColorClass(config: FieldColorConfig, record: Record<string, unknown>, canRead: (field: string) => boolean): string {

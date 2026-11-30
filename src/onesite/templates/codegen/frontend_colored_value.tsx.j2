@@ -7,7 +7,8 @@
 )) : '-'}
 </div>
 {% else %}
-<FieldColor config={ {{ field.color | tojson }} } field="{{ field.name }}" record={ {{ color_record }} as unknown as Record<string, unknown>} canRead={(name) => hasFieldPerm(name, 'r')} badge={ {{ 'true' if field.display_as_badge or field.is_enum or field.ui_type == 'bool' else 'false' }} }>
+{% set truncate = truncate_color_value | default(false) and not field.is_enum and field.ui_type not in ['bool', 'datetime', 'time'] %}
+<FieldColor config={ {{ field.color | tojson }} } field="{{ field.name }}" record={ {{ color_record }} as unknown as Record<string, unknown>} canRead={(name) => hasFieldPerm(name, 'r')} badge={ {{ 'true' if field.display_as_badge or field.is_enum or field.ui_type == 'bool' else 'false' }} }{% if truncate %} truncate{% endif %}>
 {% if field.is_enum %}
 { {{ color_record }}.{{ field.name }} == null ? '-' : String(t(`models.{{ model.module_name }}.enums.{{ field.name }}.${ {{ color_record }}.{{ field.name }}}`, {{ color_record }}.{{ field.name }}))}
 {% elif field.fk_info %}

@@ -104,9 +104,14 @@ def test_all_views_render_color_configuration():
             assert json.dumps(model.site_props["row_color"], sort_keys=True) in page
         assert "record={ item as unknown as Record<string, unknown>}" in page
         assert "canRead={(name) => hasFieldPerm(name, 'r')}" in page
+        ending = " truncate>" if mode == "list" else ">"
+        assert f"badge={{ false }}{ending}" in page
+        assert f"badge={{ true }}{ending}" in page
     page = _template("frontend_page_detail.tsx.j2", model)
     assert "record={ currentItem as unknown as Record<string, unknown>}" in page
     assert 'field="title"' in page
+    assert "badge={ false } truncate>" in page
+    assert "badge={ true } truncate>" in page
 
 
 def test_runtime_matching(tmp_path):
