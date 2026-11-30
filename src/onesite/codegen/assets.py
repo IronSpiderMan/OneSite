@@ -17,6 +17,7 @@ from .file_utils import (
 )
 from .render import generate_file
 from .theme import resolve_theme
+from .types import ModelDefinition
 
 console = Console()
 
@@ -748,6 +749,23 @@ window.__ENV__ = {
     _sync_desktop_assets(target_frontend_root, site_config)
 
 
+def sync_import_templates(cwd: Path, backend_path: Path, models: list[ModelDefinition]) -> bool:
+    """Copy configured custom templates to the authenticated backend's file store."""
+    root = cwd.resolve()
+    has_templates = False
+    for model in models:
+        path = model.get("import_template_file")
+        if path is None:
+            continue
+        source = root / path
+        if not source.resolve().is_relative_to(root) or not source.is_file():
+            raise ValueError(f"{model['name']}.importable.template_file is not a project file: {path}")
+        target = backend_path / "app" / "import_templates" / model["module_name"] / "template"
+        copy_file_with_status(source, target)
+        has_templates = True
+    return has_templates
+
+
 def sync_backend_assets(cwd: Path, backend_path: Path, site_config: Dict[str, Any]):
     template_backend_root = Path(__file__).resolve().parent.parent / "templates" / "backend"
 
@@ -878,7 +896,10 @@ def sync_backend_assets(cwd: Path, backend_path: Path, site_config: Dict[str, An
         dockerfile_template = template_backend_dockerfile.read_text(encoding="utf-8")
         write_file_with_status(
             target_backend_dockerfile,
-            Template(dockerfile_template).render(kafka=bool(site_config.get("kafka"))),
+            Template(dockerfile_template).render(
+                kafka=bool(site_config.get("kafka")),
+                import_template_files=site_config.get("_import_template_files", False),
+            ),
         )
 
     nuitka_entrypoint_src = template_backend_root / "nuitka_entrypoint.py"

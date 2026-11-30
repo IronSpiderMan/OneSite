@@ -103,16 +103,23 @@ def require_permission(permissions: dict[str, str], operation: str):
     return checker
 
 
-def model_access(permissions: dict[str, str], *, self_profile: bool = False):
+def model_access(
+    permissions: dict[str, str],
+    *,
+    self_profile: bool = False,
+    read_exempt_routes: tuple[str, ...] = (),
+):
     """Keep one actor context through validation and response serialization."""
     async def checker(request: Request, current_user: User = Depends(get_current_user)):
         from types import SimpleNamespace
         from app.core.access import current_actor, require_operation
-        if request.method in {"GET", "HEAD"} and not (
-            self_profile and request.url.path.rstrip("/").endswith("/me")
+        name = request.scope["route"].name
+        if (
+            request.method in {"GET", "HEAD"}
+            and name not in read_exempt_routes
+            and not (self_profile and request.url.path.rstrip("/").endswith("/me"))
         ):
             require_operation(permissions, "r", current_user)
-        name = request.scope["route"].name
         if not (self_profile and name == "update_me"):
             operation = next((op for prefix, op in (
                 ("create_", "c"), ("update_", "u"), ("delete_", "d"), ("bulk_delete_", "d"),

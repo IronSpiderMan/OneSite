@@ -201,9 +201,140 @@ def test_io_only_site_sync_generates_trackable_task_feature(tmp_path, monkeypatc
     assert 'key: "/task-center"' in menu_source
     assert "queueImportInventoryItems" in list_page_source
     assert "View progress" in list_page_source
+    assert 'onClick={handleDownloadTemplate}' in list_page_source.split("{/* Import Modal */}")[1]
 
     for python_file in backend.rglob("*.py"):
         compile(python_file.read_text(encoding="utf-8"), str(python_file), "exec")
+
+
+def test_import_template_download_and_sync(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    runner = CliRunner()
+    created = runner.invoke(app, ["create", "TemplateApp"])
+    assert created.exit_code == 0, created.output
+    project = tmp_path / "TemplateApp"
+    model_file = project / "app/models/import_items.py"
+    model_file.write_text(textwrap.dedent('''\
+        from sqlmodel import Field, SQLModel
+        from onesite.config import ImportExportConfig, OneSiteConfig
+
+        class TemplateCategory(SQLModel, table=True):
+            __tablename__ = "template_category"
+            id: int | None = Field(default=None, primary_key=True)
+            title: str
+
+        class StandardImportItem(SQLModel, table=True):
+            __onesite__ = {
+                "permissions": {"user": "cu", "admin": "r", "developer": "crud"},
+                "owner_field": "owner_id",
+                "import_key": "sku",
+                "importable": {
+                    "fields": ["name", "category_id", "owner_id", "internal_note"],
+                    "foreign_keys": {"category_id": {"field": "title", "column": "Category name"}},
+                },
+                "exportable": True,
+            }
+            id: int | None = Field(default=None, primary_key=True)
+            sku: str = Field(unique=True)
+            name: str
+            category_id: int = Field(foreign_key="template_category.id")
+            owner_id: int = Field(foreign_key="user.id")
+            internal_note: str = Field(default="", sa_column_kwargs={"info": {"site_props": {
+                "permissions": {"user": "r", "developer": "cru"},
+            }}})
+
+        class LegacyImportItem(SQLModel, table=True):
+            __onesite__ = {"import_key": "sku", "importable": True}
+            id: int | None = Field(default=None, primary_key=True)
+            sku: str = Field(unique=True)
+
+        class CustomImportItem(SQLModel, table=True):
+            __onesite__ = OneSiteConfig(importable=ImportExportConfig(
+                custom=True, template_file="app/import_templates/设备模板.xlsx",
+            ))
+            id: int | None = Field(default=None, primary_key=True)
+            name: str
+        '''), encoding="utf-8")
+    workbook = project / "app/import_templates/设备模板.xlsx"
+    workbook.parent.mkdir()
+    workbook.write_bytes(b"custom workbook bytes")
+
+    def sync_project():
+        return subprocess.run(
+            [sys.executable, "-m", "onesite.main", "sync"], cwd=project,
+            capture_output=True, text=True, timeout=30,
+        )
+
+    synced = sync_project()
+    assert synced.returncode == 0, synced.stdout + synced.stderr
+    backend = project / "generated/backend"
+    packaged = backend / "app/import_templates/custom_import_item/template"
+    assert packaged.read_bytes() == workbook.read_bytes()
+    dockerfile = backend / "Dockerfile"
+    assert "/app/app/import_templates/ /app/app/import_templates/" in dockerfile.read_text()
+    client_check = textwrap.dedent('''\
+        import csv
+        import io
+        from types import SimpleNamespace
+        from urllib.parse import unquote
+
+        from fastapi.testclient import TestClient
+        from app.core import deps
+        from app.core.config import settings
+        from app.main import app
+
+        client = TestClient(app)
+        actor = SimpleNamespace(id=7, role=deps.UserRole.USER)
+        app.dependency_overrides[deps.get_current_user] = lambda: actor
+        base = settings.API_V1_STR
+        standard = base + "/standard_import_items/import/template"
+        response = client.get(standard)
+        assert response.status_code == 200, response.text
+        assert response.headers["content-disposition"].startswith("attachment;")
+        assert response.content.startswith(b"\\xef\\xbb\\xbf")
+        assert list(csv.reader(io.StringIO(response.content.decode("utf-8-sig")))) == [
+            ["sku", "name", "Category name"],
+        ]
+        scoped = client.get(standard, params={"fixed_fields": '{"category_id": 2}'})
+        assert scoped.status_code == 200, scoped.text
+        assert scoped.content.decode("utf-8-sig").strip() == "sku,name"
+        assert client.get(standard, params={"fixed_fields": '{"name": "x"}'}).status_code == 422
+        actor.role = deps.UserRole.ADMIN
+        assert client.get(standard).status_code == 403
+        actor.role = deps.UserRole.DEVELOPER
+        assert "internal_note" in client.get(standard).content.decode("utf-8-sig")
+        legacy = base + "/legacy_import_items"
+        assert client.get(legacy + "/export/template").content == client.get(legacy + "/import/template").content
+        custom = base + "/custom_import_items/import/template"
+        response = client.get(custom)
+        assert response.status_code == 200, response.text
+        assert unquote(response.headers["content-disposition"]).endswith("''设备模板.xlsx")
+        assert response.content == b"custom workbook bytes"
+        app.dependency_overrides.clear()
+        assert client.get(custom).status_code == 401
+        assert client.get("/static/import_templates/custom_import_item/template").status_code == 404
+        ''')
+    checked = subprocess.run(
+        [sys.executable, "-c", client_check], cwd=backend,
+        capture_output=True, text=True, timeout=30,
+    )
+    assert checked.returncode == 0, checked.stdout + checked.stderr
+
+    workbook.unlink()
+    invalid = sync_project()
+    assert invalid.returncode != 0
+    assert "CustomImportItem.importable.template_file" in invalid.stderr
+    assert packaged.read_bytes() == b"custom workbook bytes"
+
+    model_file.write_text(model_file.read_text().replace(
+        'custom=True, template_file="app/import_templates/设备模板.xlsx",', 'custom=True,',
+    ), encoding="utf-8")
+    synced = sync_project()
+    assert synced.returncode == 0, synced.stdout + synced.stderr
+    assert not packaged.exists()
+    assert "import_templates/" not in dockerfile.read_text()
+    custom_api = backend / "app/api/endpoints/custom_import_item.py"
+    assert '"/import/template"' not in custom_api.read_text()
 
 
 def test_import_codegen_enforces_write_permissions_owner_scope_and_field_roles(

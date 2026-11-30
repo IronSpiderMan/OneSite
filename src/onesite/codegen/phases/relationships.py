@@ -11,6 +11,7 @@ connections via link tables, and timeseries parent-child links.
 """
 
 import re
+from pathlib import Path
 from typing import Any
 
 from ..types import ModelDefinition
@@ -732,6 +733,22 @@ def _resolve_import_export_config(
                     f"{model['name']}.{direction}able 'custom' must be a boolean"
                 )
             model[f"custom_{direction}able"] = custom
+            if direction == "import" and model.get("importable"):
+                template_file = config.get("template_file")
+                if template_file is not None:
+                    key = f"{model['name']}.importable.template_file"
+                    if not custom:
+                        raise ValueError(f"{key} requires custom=True")
+                    if not isinstance(template_file, str) or not template_file.strip():
+                        raise ValueError(f"{key} must be a project-relative file path")
+                    path = Path(template_file)
+                    if path.anchor or not path.name or ".." in path.parts:
+                        raise ValueError(f"{key} must be a project-relative file path")
+                    model["import_template_file"] = path
+                    model["import_template_filename"] = path.name
+                elif not custom:
+                    model["import_template_filename"] = f"{model['module_name']}_template.csv"
+                model["import_template_enabled"] = not custom or template_file is not None
             selected, field_options = _configured_field_names(config)
             excluded = {str(name) for name in config.get("exclude_fields", [])}
             fk_config = _relation_mapping(config, "foreign_keys", "fk_fields", "fks")

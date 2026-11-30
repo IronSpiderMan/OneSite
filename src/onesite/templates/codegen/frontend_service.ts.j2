@@ -312,19 +312,36 @@ export const import{{ model.name }}s = async (file: File): Promise<ImportResult>
 {% endif %}
 {% endif %}
 
-{% if model.importable and not model.exportable and not model.custom_importable %}
-export const download{{ model.name }}Template = async () => {
-    const response = await request.get(`${API_URL}/export/template`, {
-        responseType: 'blob'
+{% if model.import_template_enabled %}
+export const download{{ model.name }}Template = async (fixedFields: Record<string, any> = {}): Promise<void> => {
+    const response = await request.get<Blob>(`${API_URL}/import/template`, {
+        params: { fixed_fields: JSON.stringify(fixedFields) },
+        responseType: 'blob',
+        suppressErrorToast: true,
+        suppressForbiddenRedirect: true,
     });
-    const url = window.URL.createObjectURL(new Blob([response.data]));
+    const disposition = String(response.headers['content-disposition'] || '');
+    let filename = disposition.match(/filename="([^"]+)"/i)?.[1]
+        ?? {{ (model.import_template_filename or model.module_name ~ '_template.csv') | tojson }};
+    const encodedFilename = disposition.match(/filename\*=utf-8''([^;]+)/i)?.[1];
+    if (encodedFilename) {
+        try {
+            filename = decodeURIComponent(encodedFilename);
+        } catch {
+            // Use the plain filename or the model's configured filename.
+        }
+    }
+    const url = URL.createObjectURL(response.data);
     const link = document.createElement('a');
     link.href = url;
-    link.setAttribute('download', '{{ model.module_name }}_template.csv');
+    link.download = filename;
     document.body.appendChild(link);
-    link.click();
-    link.remove();
-    window.URL.revokeObjectURL(url);
+    try {
+        link.click();
+    } finally {
+        link.remove();
+        window.setTimeout(() => URL.revokeObjectURL(url), 0);
+    }
 };
 {% endif %}
 {% endif %}

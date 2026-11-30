@@ -71,7 +71,11 @@ from app.schemas.{{ rel.source_service }} import {{ rel.source_model }}Read
 {% endif %}
 
 router = APIRouter(dependencies=[Depends(deps.model_access(
-    {{ model.role_permissions | tojson }}, self_profile={{ 'True' if model.module_name == 'user' else 'False' }}
+    {{ model.role_permissions | tojson }},
+    self_profile={{ 'True' if model.module_name == 'user' else 'False' }},
+    {% if model.import_template_enabled and not model.is_timescaledb %}
+    read_exempt_routes=("download_import_template",),
+    {% endif %}
 ))]{% if model.capabilities %}, route_class=CapabilityModelRoute{% endif %})
 
 {% if model.reverse_foreign_keys %}
@@ -122,6 +126,42 @@ def _check_{{ model.module_name }}_import_permissions(current_user: User) -> str
     return role
 
 
+{% if not model.is_timescaledb %}
+def _resolve_{{ model.module_name }}_import_scope(
+    current_user: User, fixed_fields: str,
+) -> tuple[str, dict, Any]:
+    current_role = _check_{{ model.module_name }}_import_permissions(current_user)
+    try:
+        import_fixed_fields = json.loads(fixed_fields)
+        if not isinstance(import_fixed_fields, dict):
+            raise ValueError("Expected an object")
+        allowed_fixed_fields = {
+            {% for field in model.fields %}
+            {% if field.fk_info %}
+            "{{ field.name }}": {{ field.role_permissions | tojson }},
+            {% endif %}
+            {% endfor %}
+        }
+        for name in import_fixed_fields:
+            permissions = allowed_fixed_fields.get(name, {}).get(current_role, "")
+            if "c" not in permissions or "u" not in permissions:
+                raise ValueError(f"Field '{name}' cannot be fixed for import")
+        # Validate and normalize identifiers using the generated update schema.
+        import_fixed_fields = {{ model.name }}Update(**import_fixed_fields).model_dump(
+            include=set(import_fixed_fields), exclude_unset=True, mode="json",
+        )
+    except (ValueError, TypeError) as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    scoped_owner_id = None
+    {% if model.owner_field %}
+    user_level = deps.ROLE_HIERARCHY.get(current_role, 0)
+    if user_level < deps.ROLE_HIERARCHY.get("admin", 1):
+        scoped_owner_id = current_user.id
+    {% endif %}
+    return current_role, import_fixed_fields, scoped_owner_id
+
+
+{% endif %}
 {% endif %}
 
 {% if model.inline_relations %}
@@ -442,6 +482,81 @@ async def get_{{ model.lower_name }}_stats_filters(
 {% endif %}
 
 {% if not model.is_timescaledb %}
+{% if model.import_template_enabled %}
+{% if not model.exportable and not model.custom_importable %}
+@router.get("/export/template", deprecated=True)
+{% endif %}
+@router.get("/import/template")
+async def download_import_template(
+    *,
+    current_user: User = Depends(deps.get_current_user),
+    fixed_fields: str = Query("{}", description="Fixed field values for a scoped import"),
+) -> Any:
+    """Download a template for importing {{ model.name }} records."""
+    {% if model.custom_importable %}
+    from fastapi.responses import FileResponse
+
+    _resolve_{{ model.module_name }}_import_scope(current_user, fixed_fields)
+    filename = {{ model.import_template_filename | pprint }}
+    path = Path(__file__).resolve().parents[2] / "import_templates" / "{{ model.module_name }}" / "template"
+    if not path.is_file():
+        raise HTTPException(status_code=404, detail="Import template file not found")
+    return FileResponse(path, filename=filename, headers={"Cache-Control": "no-store"})
+    {% else %}
+    import csv
+    from io import StringIO
+    from urllib.parse import quote
+
+    from fastapi.responses import Response
+
+    current_role, import_fixed_fields, {{ 'scoped_owner_id' if model.owner_field else '_' }} = _resolve_{{ model.module_name }}_import_scope(
+        current_user, fixed_fields,
+    )
+    excluded_fields = set(import_fixed_fields)
+    {% if model.owner_field %}
+    if scoped_owner_id is not None:
+        excluded_fields.add({{ model.owner_field | pprint }})
+    {% endif %}
+    columns = [
+        {% for column in model.import_fields %}
+        ({{ column.field.name | pprint }}, {{ column.column_name | pprint }}, {{ column.field.role_permissions | tojson }}.get(current_role, "")),
+        {% endfor %}
+    ]
+    import_key = {{ model.import_key | pprint }}
+    header = [
+        column_name
+        for field_name, column_name, permissions in columns
+        if field_name == import_key
+        or (field_name not in excluded_fields and ("c" in permissions or "u" in permissions))
+    ]
+    {% if model.import_m2m %}
+    header.extend([
+        {% for relation in model.import_m2m %}
+        {{ relation.column_name | pprint }},
+        {% endfor %}
+    ])
+    {% endif %}
+    output = StringIO()
+    csv.writer(output).writerow(dict.fromkeys(header))
+    filename = {{ model.import_template_filename | pprint }}
+    encoded_filename = quote(filename, safe="")
+    disposition = (
+        f'attachment; filename="{filename}"'
+        if encoded_filename == filename
+        else f"attachment; filename*=UTF-8''{encoded_filename}"
+    )
+    return Response(
+        content=output.getvalue().encode("utf-8-sig"),
+        media_type="text/csv",
+        headers={
+            "Content-Disposition": disposition,
+            "Cache-Control": "no-store",
+        },
+    )
+    {% endif %}
+
+
+{% endif %}
 @router.get("/", response_model=PaginatedResponse[{{ model.name }}Read]{% if model.is_notification_table %}, dependencies=[Depends(deps.get_current_user)]{% endif %}{{ sdk_crud("list", "r") }})
 {% if "read" in model.tracked_operations %}
 @tracked_operation(resource="{{ model.module_name }}", operation="read")
@@ -1333,34 +1448,9 @@ async def import_{{ model.lower_name }}s(
     background: bool = Query({{ 'True' if model.custom_importable else 'False' }}, description="Queue a trackable background import"),
 ) -> Any:
     """Import immediately for compatibility, or queue a trackable background job."""
-    current_role = _check_{{ model.module_name }}_import_permissions(current_user)
-    try:
-        import_fixed_fields = json.loads(fixed_fields)
-        if not isinstance(import_fixed_fields, dict):
-            raise ValueError("Expected an object")
-        allowed_fixed_fields = {
-            {% for field in model.fields %}
-            {% if field.fk_info %}
-            "{{ field.name }}": {{ field.role_permissions | tojson }},
-            {% endif %}
-            {% endfor %}
-        }
-        for name in import_fixed_fields:
-            permissions = allowed_fixed_fields.get(name, {}).get(current_role, "")
-            if "c" not in permissions or "u" not in permissions:
-                raise ValueError(f"Field '{name}' cannot be fixed for import")
-        # Validate and normalize identifiers using the generated update schema.
-        import_fixed_fields = {{ model.name }}Update(**import_fixed_fields).model_dump(
-            include=set(import_fixed_fields), exclude_unset=True, mode="json",
-        )
-    except (ValueError, TypeError) as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
-    scoped_owner_id = None
-    {% if model.owner_field %}
-    user_level = deps.ROLE_HIERARCHY.get(current_role, 0)
-    if user_level < deps.ROLE_HIERARCHY.get("admin", 1):
-        scoped_owner_id = current_user.id
-    {% endif %}
+    current_role, import_fixed_fields, scoped_owner_id = _resolve_{{ model.module_name }}_import_scope(
+        current_user, fixed_fields,
+    )
 
     {% if not model.custom_importable %}
     if not background:
@@ -1448,37 +1538,5 @@ async def import_{{ model.lower_name }}s(
 
     return execution_to_dict(execution)
 
-{% if model.importable and not model.exportable and not model.custom_importable %}
-@router.get("/export/template")
-async def export_{{ model.lower_name }}_template(
-    *,
-    current_user: User = Depends(deps.get_current_user),
-) -> Any:
-    """
-    Download CSV template for importing {{ model.name }} records.
-    """
-    from fastapi.responses import StreamingResponse
-    import io
-    import csv
-
-    output = io.StringIO()
-    writer = csv.writer(output)
-
-    # Write header with field names - exclude id, created_at, updated_at
-    fields = [{% for field in model.fields %}{% if field.name not in ['id', 'created_at', 'updated_at'] and 'c' in field.permissions %}"{{ field.name }}"{% if not loop.last %}, {% endif %}{% endif %}{% endfor %}]
-    writer.writerow(fields)
-
-    # Write sample row
-    sample = [{% for field in model.fields %}{% if field.name not in ['id', 'created_at', 'updated_at'] and 'c' in field.permissions %}{% if field.ui_type == 'int' %}0{% elif field.ui_type == 'float' %}0.0{% elif field.ui_type == 'bool' %}True{% else %}"sample"{% endif %}{% if not loop.last %}, {% endif %}{% endif %}{% endfor %}]
-    writer.writerow(sample)
-
-    output.seek(0)
-
-    return StreamingResponse(
-        io.BytesIO(output.getvalue().encode("utf-8-sig")),
-        media_type="text/csv",
-        headers={"Content-Disposition": f"attachment; filename={{ model.module_name }}_template.csv"}
-    )
-{% endif %}
 {% endif %}
 {% endif %}

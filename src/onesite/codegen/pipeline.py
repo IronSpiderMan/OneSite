@@ -9,6 +9,7 @@ from pathlib import Path
 
 from rich.console import Console
 
+from .assets import sync_import_templates
 from .phases import config as phase_config
 from .phases import finalize_standalone as phase_finalize_standalone
 from .phases import generate as phase_generate
@@ -117,6 +118,7 @@ def _generate_staged_code() -> None:
     )
 
     # Phase 5 — Theme & assets (before codegen so generated files aren't overwritten)
+    site_config["_import_template_files"] = sync_import_templates(cwd, backend_path, models)
     phase_theme_assets.phase_theme_and_assets(site_config, cwd, backend_path)
 
     # Phase 6 — Per-model code

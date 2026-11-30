@@ -22,10 +22,5 @@
               </Button>
             )}
             {% endif %}
-            {% if model.importable and not model.exportable and not model.custom_importable %}
-            <Button size={embedded ? 'sm' : 'default'} variant="outline" onClick={handleDownloadTemplate}>
-              <Download className="mr-2 h-4 w-4" /> {t('common.template', 'Template')}
-            </Button>
-            {% endif %}
           </div>
           {% endif %}

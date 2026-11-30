@@ -5,7 +5,7 @@ import { ImageViewer } from '../../components/ui/image-viewer';
 {% set has_fk_search = model.fields | selectattr('fk_info') | selectattr('is_search_field') | list | length > 0 %}
 import { resolveFilterDefault } from '../../utils/filterDefaults';
 import React, { useState, useEffect, useRef } from 'react';
-import { ArrowUpDown, ArrowUp, ArrowDown, Plus, Pencil, Trash2, Loader2, Eye{% if model.edit_mode == 'inplace_edit' %}, Save, X{% endif %}{% if model.importable %}, Upload{% endif %}{% if model.exportable %}, Download{% endif %}, Trash{% if model.is_tree %}, ChevronRight, ChevronDown, CornerDownRight, Folder, FolderOpen{% if model.tree_leaf %}, FileText{% endif %}{% endif %} } from 'lucide-react';
+import { ArrowUpDown, ArrowUp, ArrowDown, Plus, Pencil, Trash2, Loader2, Eye{% if model.edit_mode == 'inplace_edit' %}, Save, X{% endif %}{% if model.importable %}, Upload{% endif %}{% if model.exportable or model.import_template_enabled %}, Download{% endif %}, Trash{% if model.is_tree %}, ChevronRight, ChevronDown, CornerDownRight, Folder, FolderOpen{% if model.tree_leaf %}, FileText{% endif %}{% endif %} } from 'lucide-react';
 import { useForm, Controller } from 'react-hook-form';
 import { useNavigate{% if not model.page_edit %}, useSearchParams{% endif %} } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
@@ -27,7 +27,7 @@ import {
     {% if model.exportable %}
     , export{{ model.name }}s
     {% endif %}
-    {% if model.importable and not model.exportable and not model.custom_importable %}
+    {% if model.import_template_enabled %}
     , download{{ model.name }}Template
     {% endif %}
 } from '../../services/{{ model.module_name }}';
@@ -236,6 +236,9 @@ const {{ model.name }}Page: React.FC<{{ model.name }}ListProps> = ({
   const [importingFile, setImportingFile] = useState<File | null>(null);
   const [isImporting, setIsImporting] = useState(false);
   {% endif %}
+  {% if model.import_template_enabled %}
+  const [isDownloadingTemplate, setIsDownloadingTemplate] = useState(false);
+  {% endif %}
   {% if model.exportable %}
   const [isExporting, setIsExporting] = useState(false);
   {% endif %}
@@ -260,6 +263,34 @@ const {{ model.name }}Page: React.FC<{{ model.name }}ListProps> = ({
     if (!fp) return true; // no restrictions = allowed
     return (fp[userRole] || '').includes(perm);
   };
+  {% if model.import_template_enabled and not model.custom_importable %}
+  {% set import_key_column = model.import_fields | selectattr('name', 'equalto', model.import_key) | first %}
+  const importTemplateKey = {{ model.import_key | tojson }};
+  const importTemplateColumns: Array<{ name: string; header: string; requiredOnCreate: boolean; lookup: string | null }> = [
+    {% for column in model.import_fields %}
+    {
+      name: {{ column.name | tojson }},
+      header: {{ column.column_name | tojson }},
+      requiredOnCreate: {{ 'true' if column.field.required and not column.field.create_optional and column.field.default_factory != 'date' and not (model.is_notification_table and column.name == 'user_id') else 'false' }},
+      lookup: {{ (column.lookup_field if column.kind == 'fk' else none) | tojson }},
+    },
+    {% endfor %}
+  ];
+  const writableImportColumns = importTemplateColumns.filter(({ name }) =>
+    fixedFields[name] === undefined
+    {% if model.owner_field %}
+    && (userRole !== 'user' || name !== {{ model.owner_field | tojson }})
+    {% endif %}
+    && (hasFieldPerm(name, 'c') || hasFieldPerm(name, 'u'))
+  );
+  const requiredImportHeaders = writableImportColumns
+    .filter(({ name, requiredOnCreate }) => name !== importTemplateKey && requiredOnCreate && hasFieldPerm(name, 'c'))
+    .map(({ header }) => header)
+    .join(', ');
+  const importForeignKeyColumns = importTemplateColumns.filter(column =>
+    column.lookup && (column.name === importTemplateKey || writableImportColumns.includes(column))
+  );
+  {% endif %}
 {% if universal_capabilities %}{% include 'frontend_capability_fields.ts.j2' %}{% endif %}
 {% include "frontend_write_payload.ts.j2" %}
 
@@ -690,13 +721,16 @@ const {{ model.name }}Page: React.FC<{{ model.name }}ListProps> = ({
   };
   {% endif %}
 
-  {% if model.importable and not model.exportable and not model.custom_importable %}
+  {% if model.import_template_enabled %}
   const handleDownloadTemplate = async () => {
+    setIsDownloadingTemplate(true);
     try {
-      await download{{ model.name }}Template();
-      toast.success(t('template.downloaded', 'Template downloaded'));
+      await download{{ model.name }}Template(fixedFields);
+      toast.success(t('import.template_download_started', 'Template download started'));
     } catch (error) {
-      toast.error(t('template.download_failed', 'Download failed'));
+      toast.error(t('import.template_download_failed', 'Could not download the import template'));
+    } finally {
+      setIsDownloadingTemplate(false);
     }
   };
   {% endif %}
@@ -2825,7 +2859,7 @@ const {{ model.name }}Page: React.FC<{{ model.name }}ListProps> = ({
       {% if model.importable %}
       {/* Import Modal */}
       <Modal
-        isOpen={importModalOpen}
+        isOpen={importModalOpen && hasPermission('c') && hasPermission('u')}
         onClose={() => setImportModalOpen(false)}
         title={t('common.import', 'Import')}
         footer={(
@@ -2849,18 +2883,39 @@ const {{ model.name }}Page: React.FC<{{ model.name }}ListProps> = ({
           </div>
         )}
       >
-        <div className="space-y-4">
-          <div className="flex flex-col gap-2">
+        <div className="space-y-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <Label>{t('{{ 'import.custom_file' if model.custom_importable else 'import.file' }}', '{{ 'Import file' if model.custom_importable else 'CSV File' }}')}</Label>
-            <FileInput
-              {% if not model.custom_importable %}
-              accept=".csv"
-              {% endif %}
-              value={importingFile}
-              onChange={setImportingFile}
-            />
+            {% if model.import_template_enabled %}
+            <Button type="button" size="sm" variant="outline" onClick={handleDownloadTemplate} disabled={isDownloadingTemplate}>
+              {isDownloadingTemplate ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Download className="mr-2 h-4 w-4" />}
+              {t('import.download_template', 'Download import template')}
+            </Button>
+            {% endif %}
           </div>
-
+          <FileInput
+            {% if not model.custom_importable %}
+            accept=".csv"
+            {% endif %}
+            value={importingFile}
+            onChange={setImportingFile}
+          />
+          {% if model.import_template_enabled and not model.custom_importable %}
+          <div className="space-y-1 text-sm text-muted-foreground">
+            {% if import_key_column %}
+            <p>{t('import.template_key_hint', { column: {{ import_key_column.column_name | tojson }} })}</p>
+            {% endif %}
+            {requiredImportHeaders && (
+              <p>{t('import.template_required_hint', { columns: requiredImportHeaders })}</p>
+            )}
+            {importForeignKeyColumns.map(({ header, lookup }) => (
+              <p key={header}>{t('import.template_foreign_key_hint', { column: header, lookup })}</p>
+            ))}
+            {% for relation in model.import_m2m %}
+            <p>{t('import.template_m2m_hint', { column: {{ relation.column_name | tojson }}, lookup: {{ relation.lookup_field | tojson }} })}</p>
+            {% endfor %}
+          </div>
+          {% endif %}
         </div>
       </Modal>
       {% endif %}

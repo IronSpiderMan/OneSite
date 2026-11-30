@@ -72,6 +72,9 @@ COPY --from=production-builder /build/nuitka_entrypoint.dist/ /app/
 COPY --from=production-builder /app/alembic.ini /app/alembic.ini
 COPY --from=production-builder /app/migrations/ /app/migrations/
 COPY --from=production-builder /app/static/ /app/static/
+{% if import_template_files %}
+COPY --from=production-builder /app/app/import_templates/ /app/app/import_templates/
+{% endif %}
 
 EXPOSE 80
 

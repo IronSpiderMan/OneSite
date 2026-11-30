@@ -438,6 +438,8 @@ class ImportExportConfig(_ConfigModel):
     foreign_keys: dict[str, str] = Field(default_factory=dict)
     reverse_foreign_keys: dict[str, str] = Field(default_factory=dict)
     m2m: dict[str, str] = Field(default_factory=dict)
+    # File offered for custom imports, relative to the project root.
+    template_file: str | None = None
 
 
 class MultiDisplayFieldConfig(_ConfigModel):

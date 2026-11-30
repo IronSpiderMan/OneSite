@@ -452,6 +452,28 @@ __onesite__ = {
 否则创建新记录。字段的 `site_props` 可设置 `importable=False` 或
 `exportable=False`，即使模型级 `fields` 包含该字段也会排除。
 
+标准 CSV 模型启用 `importable` 后，具有模型创建和更新权限的用户可在导入弹窗的
+上传控件旁点击「下载导入模板」。模板是仅含表头的 UTF-8 CSV（带 BOM），列名根据
+导入配置和当前角色的字段权限生成，包含导入键和配置中可填写的关联列。模型同时启用
+导出时也可下载。
+
+自定义格式可通过模型的 `importable.template_file` 指定模板文件，例如设备导入用的 Excel 工作簿。
+
+```python
+from onesite.config import ImportExportConfig, OneSiteConfig
+
+__onesite__ = OneSiteConfig(
+    importable=ImportExportConfig(
+        custom=True,
+        template_file="app/import_templates/device.xlsx",
+    ),
+)
+```
+
+路径相对于项目根目录。`site sync` 校验文件并将其打包到生成的后端，由模型的
+`GET /import/template` 接口向有导入权限的用户提供下载。自定义格式仅在配置了
+`template_file` 时显示下载入口。
+
 项目工具支持继承 `BaseTool`，使用 Pydantic 声明输入与结果模型，再通过
 `SiteConfig(tools=[MyTool])` 注册。框架生成表单、校验输入输出，并支持国际化、
 嵌套字段和文件上传。参见 [Python 类工具说明](docs/tools.md) 和

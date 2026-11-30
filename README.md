@@ -1369,6 +1369,13 @@ updates the existing row; otherwise a new row is created. Set field-level
 `site_props` `importable=False` or `exportable=False` to exclude a field even
 when it appears in a model-level field list.
 
+For standard CSV imports, the import dialog offers **Download import template**
+beside the upload field to users with both model-level create and update
+permissions. The download is a header-only UTF-8 CSV with a BOM. Its columns
+come from the import configuration and the user's field permissions, including
+the import key and configured relation columns. Enabling `importable` is
+sufficient, including for models that also enable export.
+
 When imports, exports, project tools, or scheduled tasks are configured,
 `site sync` also generates a unified **Task Center** page. It lists imports,
 exports, tool executions, and scheduled-task executions submitted to the
@@ -1427,6 +1434,25 @@ __onesite__ = {
     "exportable": {"custom": True},
 }
 ```
+
+Set `template_file` on the model's import configuration to offer a file for
+a custom format such as Excel.
+
+```python
+from onesite.config import ImportExportConfig, OneSiteConfig
+
+__onesite__ = OneSiteConfig(
+    importable=ImportExportConfig(
+        custom=True,
+        template_file="app/import_templates/device.xlsx",
+    ),
+)
+```
+
+The path is relative to the project root. `site sync` validates the file and
+packages it in the generated backend, and the model's `GET /import/template`
+endpoint serves it to users with import permission. Custom formats offer a
+template download only when `template_file` is set.
 
 Implement the generated hooks as follows:
 
