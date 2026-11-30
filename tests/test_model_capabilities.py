@@ -3,12 +3,15 @@ import sys
 import textwrap
 from copy import deepcopy
 from enum import Enum
+from importlib import import_module
 from pathlib import Path
 
 import pytest
+from fastapi import HTTPException
 from sqlmodel import Field, SQLModel
 
 from onesite.codegen.capabilities import compile_capabilities
+from onesite.codegen.model_imports import isolated_project_imports
 from onesite.generator import generate_code
 
 
@@ -192,6 +195,7 @@ def generated(tmp_path, monkeypatch):
             name: str
             address: str
             broker_url: str
+            auth_type: str | None = None
             username: str | None = None
             credential: str | None = None
 
@@ -248,6 +252,53 @@ def test_generated_credentials_and_record_operation_permissions(generated, monke
         capture_output=True, text=True, timeout=40,
     )
     assert result.returncode == 0, result.stdout + result.stderr
+
+
+def test_unified_opcua_auth_preserves_legacy_password_bindings(generated, monkeypatch):
+    monkeypatch.setenv("CAPABILITY_SECRET_KEY", "runtime-test-key-only-000000000000000")
+    with isolated_project_imports(generated / "backend"):
+        runtime = import_module("app.core.capability_profiles")
+        gateway = import_module("app.models.connections").Gateway
+        capability = {
+            "kind": "opcua_server",
+            "fields": {
+                "endpoint": "address", "username": "username", "password": "credential", "auth_type": "auth_type",
+            },
+            "credential": "password",
+        }
+        record = gateway(
+            id="west-1", owner_id=1, name="West gateway", address="opc.tcp://plant.test:4840",
+            broker_url="mqtts://plant.test", username="operator", credential="the-secret",
+        )
+        for legacy_mode in ("username", None, ""):
+            record.auth_type = legacy_mode
+            changes = {"credential": "the-secret"}
+            runtime.prepare_profiles(record, changes, [capability], creating=True)
+            record.credential = changes["credential"]
+            assert record.credential.startswith("onesite:v1:")
+
+            record.auth_type = "password"
+            assert runtime.read_profile(record, capability) == {
+                "endpoint": "opc.tcp://plant.test:4840", "username": "operator",
+                "password": "the-secret", "auth_type": "username",
+            }
+            record.address = "opc.tcp://other.test:4840"
+            with pytest.raises(HTTPException, match="Re-enter the password"):
+                runtime.read_profile(record, capability)
+            record.address = "opc.tcp://plant.test:4840"
+
+        changes = {"credential": "updated-secret"}
+        runtime.prepare_profiles(record, changes, [capability])
+        record.credential = changes["credential"]
+        record.auth_type = "username"
+        assert runtime.read_profile(record, capability)["password"] == "updated-secret"
+
+        record.auth_type = "none"
+        record.username = record.credential = None
+        assert runtime.read_profile(record, capability)["auth_type"] == "anonymous"
+        record.auth_type = "tls"
+        with pytest.raises(HTTPException, match="Invalid connection authentication fields"):
+            runtime.read_profile(record, capability)
 
 
 def test_universal_generated_app_dispatches_saved_connections(tmp_path, monkeypatch):

@@ -17,6 +17,9 @@ CAPABILITY_SECRET_FIELDS = {
 {% for model in models if model.capabilities | default([]) | selectattr('credential') | list %}
     ({{ ('app.models.' ~ model.source_module) | tojson }}, {{ model.name | tojson }}): {
         {% for field in model.fields if field.capability_secret %}{{ field.name | pprint }}, {% endfor %}
+        {% for field in model.fields if field.json_secret_fields -%}
+        {% for path in field.json_secret_fields %}{{ (field.name ~ '.' ~ path) | tojson }}, {% endfor %}
+        {%- endfor %}
     },
 {% endfor %}
 }

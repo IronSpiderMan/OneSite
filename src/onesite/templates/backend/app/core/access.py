@@ -23,10 +23,24 @@ def require_operation(permissions: dict, operation: str, user: Any) -> None:
 
 class ReadModel(SQLModel):
     __read_permissions__: ClassVar[dict[str, dict[str, str]]] = {}
+    __read_secret_fields__: ClassVar[set[str]] = set()
+
+    @model_validator(mode="before")
+    @classmethod
+    def validate_read_data(cls, data):
+        if cls.__read_secret_fields__ and isinstance(data, dict):
+            from app.core.capability_profiles import redact_profile_secrets
+
+            return redact_profile_secrets(data, cls.__read_secret_fields__)
+        return data
 
     @model_serializer(mode="wrap")
     def serialize_for_actor(self, serializer):
         data = serializer(self)
+        if self.__read_secret_fields__:
+            from app.core.capability_profiles import redact_profile_secrets
+
+            data = redact_profile_secrets(data, self.__read_secret_fields__)
         user = current_actor.get()
         if user is None:
             return data  # Internal code has no request principal.

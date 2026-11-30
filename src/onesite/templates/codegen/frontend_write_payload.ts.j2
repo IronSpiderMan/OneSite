@@ -19,6 +19,14 @@
       else {% endif %}if (payload.{{ field.name }} === '') delete payload.{{ field.name }};
     }
     {% endfor %}
+    {% for field in model.fields if field.json_secret_fields %}
+    {% for child in field.json_secret_fields %}
+    if (payload[{{ field.name | tojson }}]?.[{{ child | tojson }}] === '') {
+      payload[{{ field.name | tojson }}] = { ...payload[{{ field.name | tojson }}] };
+      delete payload[{{ field.name | tojson }}][{{ child | tojson }}];
+    }
+    {% endfor %}
+    {% endfor %}
     {% if universal_capabilities %}
     validateCapabilityFields(payload, operation, saved);
     {% endif %}

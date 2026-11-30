@@ -30,8 +30,11 @@ def generate_locale_files(
     en_translations: Dict[str, Any] = {
         "capabilities": {
             "mqtt_subscribe": "Subscribe to MQTT",
+            "opcua_anonymous": "Anonymous",
+            "opcua_select_auth_type": "Select an OPC UA authentication method.",
             "database_browse": "Browse database",
             "clear_password": "Clear saved password",
+            "keep_saved_password": "Leave blank to keep the saved password",
             "back_to_record": "Back to record",
             "denied": "You don't have access to this operation.",
             "inactive": "This capability is inactive for the record's protocol.",
@@ -505,8 +508,11 @@ def generate_locale_files(
     zh_translations: Dict[str, Any] = {
         "capabilities": {
             "mqtt_subscribe": "订阅 MQTT 消息",
+            "opcua_anonymous": "匿名",
+            "opcua_select_auth_type": "请选择 OPC UA 鉴权方式。",
             "database_browse": "浏览数据库",
             "clear_password": "清除已保存的密码",
+            "keep_saved_password": "留空保留已保存的密码",
             "back_to_record": "返回详情",
             "denied": "你没有此操作的权限。",
             "inactive": "该记录当前的协议未启用此能力。",

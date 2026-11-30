@@ -1723,11 +1723,11 @@ const {{ model.name }}Page: React.FC<{{ model.name }}ListProps> = ({
                         )} />
                         {% elif field.is_enum %}
                         <Controller control={control} name="{{ field.name }}" render={({ field: { onChange, value } }) => (
-                            <Select value={value == null ? undefined : String(value)} {% if universal_capabilities and field.name == universal_capabilities[0].selector_field %}onValueChange={next => { if (next !== value) clearCapabilityPasswordDraft(setValue); onChange(next); }}{% else %}onValueChange={onChange}{% endif %}>
+                            <Select value={value == null ? undefined : String({% if universal_capabilities %}capabilityEnumValue('{{ field.name }}', rootValue[capabilitySelectorField], value){% else %}value{% endif %})} {% if universal_capabilities and field.name == universal_capabilities[0].selector_field %}onValueChange={next => { if (next !== value) clearCapabilityPasswordDraft(setValue{% if model.fields | selectattr('json_secret_fields') | list %}, rootValue{% endif %}); onChange(next); }}{% else %}onValueChange={onChange}{% endif %}>
                                 <SelectTrigger className="min-w-[10rem]"><SelectValue /></SelectTrigger>
                                 <SelectContent>
-                                    {({% if model.module_name == "user" and model.name == "User" and field.name == "role" %}userRole === 'developer' ? {{ field.enum_values | tojson }} : ({{ field.enum_values | tojson }} as string[]).filter(v => v !== 'developer'){% else %}{{ field.enum_values | tojson }}{% endif %}).map((enumVal: string) => (
-                                        <SelectItem key={enumVal} value={enumVal}>{t(`models.{{ model.module_name }}.enums.{{ field.name }}.${enumVal}`, enumVal)}</SelectItem>
+                                    {({% if model.module_name == "user" and model.name == "User" and field.name == "role" %}userRole === 'developer' ? {{ field.enum_values | tojson }} : ({{ field.enum_values | tojson }} as string[]).filter(v => v !== 'developer'){% elif universal_capabilities %}capabilityEnumOptions('{{ field.name }}', rootValue[capabilitySelectorField], {{ field.enum_values | tojson }}){% else %}{{ field.enum_values | tojson }}{% endif %}).map((enumVal: string) => (
+                                        <SelectItem key={enumVal} value={enumVal}>{% if universal_capabilities %}{capabilityEnumLabel('{{ field.name }}', rootValue[capabilitySelectorField], enumVal)}{% else %}{t(`models.{{ model.module_name }}.enums.{{ field.name }}.${enumVal}`, enumVal)}{% endif %}</SelectItem>
                                     ))}
                                 </SelectContent>
                             </Select>
@@ -2502,16 +2502,16 @@ const {{ model.name }}Page: React.FC<{{ model.name }}ListProps> = ({
                         ? {{ field.enum_values | tojson }}
                         : ({{ field.enum_values | tojson }} as string[]).filter(v => v !== 'developer');
                     {% else %}
-                    const filteredValues = {{ field.enum_values | tojson }};
+                    const filteredValues = {% if universal_capabilities %}capabilityEnumOptions('{{ field.name }}', rootValue[capabilitySelectorField], {{ field.enum_values | tojson }}){% else %}{{ field.enum_values | tojson }}{% endif %};
                     {% endif %}
                     return (
-                    <Select {% if universal_capabilities and field.name == universal_capabilities[0].selector_field %}onValueChange={next => { if (next !== value) clearCapabilityPasswordDraft(setValue); onChange(next); }}{% else %}onValueChange={onChange}{% endif %} {% if universal_capabilities %}value={value ?? ''}{% else %}defaultValue={value}{% endif %}>
+                    <Select {% if universal_capabilities and field.name == universal_capabilities[0].selector_field %}onValueChange={next => { if (next !== value) clearCapabilityPasswordDraft(setValue{% if model.fields | selectattr('json_secret_fields') | list %}, rootValue{% endif %}); onChange(next); }}{% else %}onValueChange={onChange}{% endif %} {% if universal_capabilities %}value={capabilityEnumValue('{{ field.name }}', rootValue[capabilitySelectorField], value) ?? ''}{% else %}defaultValue={value}{% endif %}>
                         <SelectTrigger>
                             <SelectValue placeholder={`${t('common.select')} ${t('{{ field.label_key }}')}`} />
                         </SelectTrigger>
                         <SelectContent>
                             {filteredValues.map((enumVal: string) => (
-                                <SelectItem key={enumVal} value={enumVal}>{t(`models.{{ model.module_name }}.enums.{{ field.name }}.${enumVal}`, enumVal)}</SelectItem>
+                                <SelectItem key={enumVal} value={enumVal}>{% if universal_capabilities %}{capabilityEnumLabel('{{ field.name }}', rootValue[capabilitySelectorField], enumVal)}{% else %}{t(`models.{{ model.module_name }}.enums.{{ field.name }}.${enumVal}`, enumVal)}{% endif %}</SelectItem>
                             ))}
                         </SelectContent>
                     </Select>
@@ -2604,6 +2604,7 @@ const {{ model.name }}Page: React.FC<{{ model.name }}ListProps> = ({
                         value={value}
                         onChange={onChange}
                         rootValue={rootValue}
+                        editing={editingId !== null}
                     />
                     {% elif field.json_item_schema and field.get('type', '').startswith('Dict[str,') %}
                     <JsonModelTableEditor

@@ -124,6 +124,25 @@ def test_detail_layout_is_emitted_into_the_generated_page():
     assert "detail_read_field" not in rendered
 
 
+def test_read_only_detail_layout_respects_field_visibility_conditions():
+    model = _model()
+    endpoint = next(field for field in model.fields if field.name == "endpoint")
+    endpoint.visible_when = {"is_enabled": [True]}
+    template_dir = Path(__file__).parents[1] / "src" / "onesite" / "templates" / "codegen"
+    rendered = Environment(loader=FileSystemLoader(template_dir)).get_template(
+        "frontend_page_detail.tsx.j2"
+    ).render(model=model)
+
+    read_renderer = rendered.split("const renderDetailField =", 1)[1].split(
+        "const renderDetailEditField =", 1
+    )[0]
+    endpoint_case = read_renderer.split("case 'endpoint':", 1)[1].split("case ", 1)[0]
+    assert (
+        'if (!(([true] as unknown[]).includes(Reflect.get(currentItem, "is_enabled")))) return null;'
+        in endpoint_case
+    )
+
+
 def test_page_edit_create_page_uses_the_normalized_form_layout():
     model = _model()
     template_dir = Path(__file__).parents[1] / "src" / "onesite" / "templates" / "codegen"

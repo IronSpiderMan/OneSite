@@ -11,11 +11,14 @@ from fastapi import HTTPException
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.routing import APIRoute
+from pydantic import BaseModel
 from sqlalchemy import inspect
 
 from app.core.config import settings
 
 _ENCRYPTED = "onesite:v1:"
+_OPCUA_AUTH_TYPES = {"none": "anonymous", "password": "username"}
+_MISSING = object()
 
 
 class CapabilityModelRoute(APIRoute):
@@ -44,6 +47,51 @@ def _cipher() -> Fernet:
 
 def _value(value):
     return getattr(value, "value", value)
+
+
+def _profile_object(value) -> dict:
+    if isinstance(value, BaseModel):
+        return value.model_dump(exclude_unset=True)
+    if isinstance(value, str):
+        try:
+            value = json.loads(value)
+        except ValueError:
+            return {}
+    return value if isinstance(value, dict) else {}
+
+
+def _profile_value(source, path: str, default=None):
+    root, _, child = path.partition(".")
+    value = source.get(root, _MISSING) if isinstance(source, dict) else getattr(source, root, _MISSING)
+    if child:
+        value = _profile_object(value).get(child, _MISSING)
+    return default if value is _MISSING else _value(value)
+
+
+def _write_profile_value(changes: dict, path: str, value) -> None:
+    root, _, child = path.partition(".")
+    if child:
+        changes[root] = {**_profile_object(changes.get(root)), child: value}
+    else:
+        changes[root] = value
+
+
+def _changed_profile_value(changes: dict, path: str):
+    root = path.split(".", 1)[0]
+    if root in changes and changes[root] is None:
+        return None
+    return _profile_value(changes, path, _MISSING)
+
+
+def redact_profile_secrets(values: dict, paths: set[str]) -> dict:
+    result = dict(values)
+    for path in paths:
+        root, _, child = path.partition(".")
+        if not child:
+            result.pop(root, None)
+        elif root in result:
+            result[root] = {key: value for key, value in _profile_object(result[root]).items() if key != child}
+    return result
 
 
 def profile_applies(record, capability: dict, changes: dict | None = None) -> bool:
@@ -76,6 +124,12 @@ def unchanged_profile_values(record, expected: dict) -> dict:
 def check_profile_write(record, expected: dict) -> None:
     if any(json.dumps(_value(getattr(record, name))) != value for name, value in expected.items()):
         raise HTTPException(409, "The connection configuration changed during this update. Reload and retry.")
+
+
+def _normalize_auth_type(kind: str, profile: dict) -> dict:
+    if kind != "opcua_server" or profile.get("auth_type") not in _OPCUA_AUTH_TYPES:
+        return profile
+    return {**profile, "auth_type": _OPCUA_AUTH_TYPES[profile["auth_type"]]}
 
 
 def _binding(kind: str, profile: dict) -> str:
@@ -141,8 +195,10 @@ def _check_profile(kind: str, profile: dict) -> None:
 def prepare_profiles(record, changes: dict, capabilities: list, *, creating: bool = False) -> None:
     """Prepare writes through the generated CRUD entry points."""
     bindings = {}
+    nested_values = {}
     active_secrets = set()
     inactive_secrets = set()
+    unchanged_selector_secrets = set()
     for capability in capabilities:
         fields = capability["fields"]
         credential = capability["credential"]
@@ -156,40 +212,95 @@ def prepare_profiles(record, changes: dict, capabilities: list, *, creating: boo
                 selector_type = type(record).model_fields[selector].annotation
                 if value not in (member.value for member in selector_type):
                     raise HTTPException(422, f"Select a valid value for {selector}")
+            selector_changed = value != _value(saved_selector)
             if not profile_applies(record, capability, changes):
                 inactive_secrets.add(secret)
+                if not creating and not selector_changed:
+                    unchanged_selector_secrets.add(secret)
                 continue
-            selector_changed = value != _value(saved_selector)
         active_secrets.add(secret)
-        if not creating and not selector_changed and not changes.keys() & fields.values():
+        if not creating and not selector_changed and not any(
+            name.split(".", 1)[0] in changes for name in fields.values()
+        ):
             continue
-        before = {key: _value(getattr(record, name, None)) for key, name in fields.items()}
-        after = {key: _value(changes.get(name, before[key])) for key, name in fields.items()}
-        if (not creating and before[credential] and secret not in changes
+        before = {key: _profile_value(record, name) for key, name in fields.items()}
+        provided = {key: _changed_profile_value(changes, name) for key, name in fields.items()}
+        kind = capability["kind"]
+        before = _normalize_auth_type(kind, before)
+        if (
+            kind == "opcua_server"
+            and before.get("auth_type") != "anonymous"
+            and provided.get("auth_type") in {"none", "anonymous"}
+        ):
+            for key in ("username", credential):
+                name = fields[key]
+                if "." in name and provided[key] is _MISSING and before[key] is not None:
+                    provided[key] = None
+                    nested_values[name] = None
+        after = {key: before[key] if value is _MISSING else value for key, value in provided.items()}
+        after = _normalize_auth_type(kind, after)
+        if (not creating and before[credential] and provided[credential] is _MISSING
                 and (selector_changed or any(before[key] != after[key] for key in fields if key != credential))):
             raise HTTPException(422, "Re-enter the password when changing the connection configuration")
-        _check_profile(capability["kind"], after)
-        if creating or secret in changes:
-            bindings.setdefault(secret, []).append(_binding(capability["kind"], after))
+        _check_profile(kind, after)
+        if creating or provided[credential] is not _MISSING:
+            bindings.setdefault(secret, []).append(_binding(kind, after))
+        json_credentials = {}
+        for key, name in fields.items():
+            root, _, child = name.partition(".")
+            if child and changes.get(root) is not None:
+                json_credentials.setdefault(root, set()).add(child)
+                if provided[key] is _MISSING and before[key] is not None:
+                    nested_values.setdefault(name, before[key])
+        if not creating and not selector_changed and before.get("auth_type") == after.get("auth_type"):
+            for root, children in json_credentials.items():
+                submitted = _profile_object(changes[root])
+                if submitted.keys() <= children:
+                    saved = _profile_object(getattr(record, root, None))
+                    for child in saved.keys() - children:
+                        nested_values.setdefault(f"{root}.{child}", saved[child])
 
     for secret in inactive_secrets - active_secrets:
-        if changes.get(secret, getattr(record, secret, None) if creating else None):
+        root, _, child = secret.partition(".")
+        if child:
+            # A typed JSON object can also carry credentials for other protocols.
+            if (
+                secret in unchanged_selector_secrets
+                and root in changes
+                and _changed_profile_value(changes, secret) is _MISSING
+            ):
+                saved = _profile_value(record, secret)
+                if saved is not None:
+                    nested_values[secret] = saved
+        elif changes.get(secret, getattr(record, secret, None) if creating else None):
             raise HTTPException(422, "A password can only be set for an active capability")
 
+    for name, value in nested_values.items():
+        root = name.split(".", 1)[0]
+        if root not in changes:
+            changes[root] = _profile_object(getattr(record, root, None))
+        _write_profile_value(changes, name, value)
+
     for name, destinations in bindings.items():
-        password = changes.get(name, getattr(record, name, None))
+        password = _changed_profile_value(changes, name)
+        if password is _MISSING:
+            password = _profile_value(record, name)
         if password:
             payload = json.dumps([password, destinations], separators=(",", ":"))
             ciphertext = _ENCRYPTED + _cipher().encrypt(payload.encode()).decode("ascii")
-            column = inspect(type(record)).column_attrs[name].columns[0]
-            length = getattr(column.type, "length", None)
-            if length is not None and len(ciphertext) > length:
-                raise HTTPException(422, "The encrypted password exceeds the model column length")
-            changes[name] = ciphertext
+            if "." not in name:
+                column = inspect(type(record)).column_attrs[name].columns[0]
+                length = getattr(column.type, "length", None)
+                if length is not None and len(ciphertext) > length:
+                    raise HTTPException(422, "The encrypted password exceeds the model column length")
+            _write_profile_value(changes, name, ciphertext)
 
 
 def read_profile(record, capability: dict) -> dict:
-    profile = {key: _value(getattr(record, name)) for key, name in capability["fields"].items()}
+    profile = {key: _profile_value(record, name) for key, name in capability["fields"].items()}
+    kind = capability["kind"]
+    canonical_password = kind == "opcua_server" and profile.get("auth_type") == "password"
+    profile = _normalize_auth_type(kind, profile)
     credential = capability["credential"]
     if credential is None:
         return profile
@@ -200,8 +311,12 @@ def read_profile(record, capability: dict) -> dict:
             plaintext, destinations = json.loads(payload)
         except (InvalidToken, UnicodeError, ValueError, TypeError):
             raise HTTPException(503, "The stored connection password could not be decrypted") from None
-        if _binding(capability["kind"], profile) not in destinations:
+        expected = [_binding(kind, profile)]
+        if canonical_password:
+            # Older OPC UA profiles could infer username mode from the username.
+            expected.extend(_binding(kind, {**profile, "auth_type": mode}) for mode in (None, ""))
+        if not any(binding in destinations for binding in expected):
             raise HTTPException(422, "Re-enter the password for the current connection configuration")
         profile[credential] = plaintext
-    _check_profile(capability["kind"], profile)
+    _check_profile(kind, profile)
     return profile

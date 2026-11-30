@@ -313,16 +313,16 @@ const Create{{ model.name }}Page: React.FC = () => {
                     ? {{ field.enum_values | tojson }}
                     : ({{ field.enum_values | tojson }} as string[]).filter(v => v !== 'developer');
                   {% else %}
-                  const filteredValues = {{ field.enum_values | tojson }};
+                  const filteredValues = {% if universal_capabilities %}capabilityEnumOptions('{{ field.name }}', rootValue[capabilitySelectorField], {{ field.enum_values | tojson }}){% else %}{{ field.enum_values | tojson }}{% endif %};
                   {% endif %}
                   return (
-                    <Select {% if universal_capabilities and field.name == universal_capabilities[0].selector_field %}onValueChange={next => { if (next !== value) clearCapabilityPasswordDraft(setValue); onChange(next); }}{% else %}onValueChange={onChange}{% endif %} {% if universal_capabilities %}value={value ?? ''}{% else %}defaultValue={value}{% endif %}>
+                    <Select {% if universal_capabilities and field.name == universal_capabilities[0].selector_field %}onValueChange={next => { if (next !== value) clearCapabilityPasswordDraft(setValue{% if model.fields | selectattr('json_secret_fields') | list %}, rootValue{% endif %}); onChange(next); }}{% else %}onValueChange={onChange}{% endif %} {% if universal_capabilities %}value={capabilityEnumValue('{{ field.name }}', rootValue[capabilitySelectorField], value) ?? ''}{% else %}defaultValue={value}{% endif %}>
                       <SelectTrigger>
                         <SelectValue placeholder={`${t('common.select')} ${t('{{ field.label_key }}')}`} />
                       </SelectTrigger>
                       <SelectContent>
                         {filteredValues.map((enumVal: string) => (
-                          <SelectItem key={enumVal} value={enumVal}>{t(`models.{{ model.module_name }}.enums.{{ field.name }}.${enumVal}`, enumVal)}</SelectItem>
+                          <SelectItem key={enumVal} value={enumVal}>{% if universal_capabilities %}{capabilityEnumLabel('{{ field.name }}', rootValue[capabilitySelectorField], enumVal)}{% else %}{t(`models.{{ model.module_name }}.enums.{{ field.name }}.${enumVal}`, enumVal)}{% endif %}</SelectItem>
                         ))}
                       </SelectContent>
                     </Select>

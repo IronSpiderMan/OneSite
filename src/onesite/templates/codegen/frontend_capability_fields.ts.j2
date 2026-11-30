@@ -15,14 +15,17 @@
     fields: string[];
     requiredFields: string[];
     password: string;
+    opcuaAuthTypeField: string | null;
   }[] = [
     {% for capability in universal_capabilities %}
+    {% set auth_field = model.fields | selectattr('name', 'equalto', capability.fields.auth_type | default(none)) | first | default(none) %}
     {
       kind: {{ capability.kind | tojson }},
       values: {{ capability.selector_values | tojson }},
       fields: {{ capability.fields.values() | list | tojson }},
       requiredFields: {{ capability.required_fields | tojson }},
       password: {{ capability.fields[capability.credential] | tojson }},
+      opcuaAuthTypeField: {{ (auth_field.name if capability.kind == 'opcua_server' and auth_field and auth_field.is_enum and not auth_field.is_multi_select and 'none' in auth_field.enum_values and 'password' in auth_field.enum_values else none) | tojson }},
     },
     {% endfor %}
   ];
@@ -44,6 +47,17 @@
     : undefined;
   const capabilityFieldVisible = (field: string, value: unknown) => !conditionalCapabilityFields.has(field)
     || Boolean(capabilityForValue(value)?.fields.includes(field));
+  const opcuaAuthTypes = ['none', 'password'] as readonly unknown[];
+  const isOpcuaAuthTypeField = (field: string, selector: unknown) =>
+    capabilityForValue(selector)?.opcuaAuthTypeField === field;
+  const capabilityEnumOptions = <T,>(field: string, selector: unknown, values: T[]) =>
+    isOpcuaAuthTypeField(field, selector) ? values.filter(value => opcuaAuthTypes.includes(value)) : values;
+  const capabilityEnumValue = <T,>(field: string, selector: unknown, value: T) =>
+    isOpcuaAuthTypeField(field, selector) && !opcuaAuthTypes.includes(value) ? '' : value;
+  const capabilityEnumLabel = (field: string, selector: unknown, value: unknown) =>
+    value === 'none' && isOpcuaAuthTypeField(field, selector)
+      ? t('capabilities.opcua_anonymous', 'Anonymous')
+      : t(`models.{{ model.module_name }}.enums.${field}.${value}`, String(value));
   const canClearCapabilityPassword = (field: string, value: unknown) => {
     const active = capabilityForValue(value);
     if (active?.password === field) return active.kind !== 'database';
@@ -58,6 +72,15 @@
     const savedValue = saved?.[capabilitySelectorField];
     const value = payload[capabilitySelectorField] ?? savedValue ?? capabilityFormDefaults[capabilitySelectorField];
     const active = capabilityForValue(value);
+    const authTypeField = active?.opcuaAuthTypeField;
+    if (authTypeField && authTypeField in payload) {
+      const mode = payload[authTypeField];
+      if (active?.password.includes('.') && (mode == null || mode === '')) {
+        delete payload[authTypeField]; // Preserve the inferred mode on legacy records.
+      } else if (!opcuaAuthTypes.includes(mode)) {
+        throw new Error(t('capabilities.opcua_select_auth_type', 'Select an OPC UA authentication method.'));
+      }
+    }
     const missing = (value == null || value === '') && operation === 'c' && hasFieldPerm(capabilitySelectorField, operation)
       ? capabilitySelectorField
       : active?.requiredFields.find(field => {
@@ -69,7 +92,7 @@
       throw new Error(t('capabilities.required_field', { field: t(`models.{{ model.module_name }}.fields.${missing}`, missing) }));
     }
   };
-  const clearCapabilityPasswordDraft = (setValue: (field: string, value: string | boolean) => void) => {
+  const clearCapabilityPasswordDraft = (setValue: (field: string, value: string | boolean | Record<string, unknown>) => void{% if model.fields | selectattr('json_secret_fields') | list %}, values: Record<string, any>{% endif %}) => {
     {% for field in model.fields if field.capability_secret %}
     {% if universal_capabilities | selectattr('fields.password', 'equalto', field.name) | list %}
     setValue({{ field.name | tojson }}, '');
@@ -77,5 +100,12 @@
     setValue('__clear_{{ field.name }}', false);
     {% endif %}
     {% endif %}
+    {% endfor %}
+    {% for field in model.fields if field.json_secret_fields %}
+    {% for child in field.json_secret_fields %}
+    {% if universal_capabilities | selectattr('fields.password', 'equalto', field.name ~ '.' ~ child) | list %}
+    setValue({{ field.name | tojson }}, { ...values[{{ field.name | tojson }}], [{{ child | tojson }}]: '' });
+    {% endif %}
+    {% endfor %}
     {% endfor %}
   };

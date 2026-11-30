@@ -13,6 +13,9 @@ import { SearchableSelect } from "./searchable-select"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "./table"
 import { cn } from "../../lib/utils"
 
+type JsonConditionClause = Record<string, Array<string | number | boolean | null>>
+type JsonCondition = JsonConditionClause | JsonConditionClause[]
+
 export type JsonFieldSchema = {
   name?: string
   labelKey?: string
@@ -23,9 +26,11 @@ export type JsonFieldSchema = {
   nullable?: boolean
   minimum?: number
   maximum?: number
-  visibleWhen?: Record<string, Array<string | number | boolean | null>>
-  requiredWhen?: Record<string, Array<string | number | boolean | null>>
+  visibleWhen?: JsonCondition
+  requiredWhen?: JsonCondition
   clearWhenHidden?: boolean
+  writeOnly?: boolean
+  secretClearable?: boolean
   enumValues?: Array<string | number>
   foreignKey?: {
     targetModel: string
@@ -114,10 +119,11 @@ const matchesCondition = (
   conditions: JsonFieldSchema["visibleWhen"],
   value: Record<string, any>,
   rootValue?: Record<string, any>,
-) => {
+): boolean => {
   if (!conditions) return true
+  if (Array.isArray(conditions)) return conditions.some((clause) => matchesCondition(clause, value, rootValue))
   return Object.entries(conditions).every(([controller, expected]) => {
-    const actual = conditionValue(controller, value, rootValue)
+    const actual = conditionValue(controller, value, rootValue) ?? null
     return expected.some((option) => String(option) === String(actual))
   })
 }
@@ -246,8 +252,10 @@ const JsonModelForm: React.FC<{
   foreignKeyLoaders?: JsonForeignKeyLoaders
   layoutDisabled?: boolean
   rootValue?: Record<string, any>
-}> = ({ schema, value, onChange, path = [], foreignKeyLoaders, layoutDisabled = false, rootValue }) => {
+  editing?: boolean
+}> = ({ schema, value, onChange, path = [], foreignKeyLoaders, layoutDisabled = false, rootValue, editing = false }) => {
   const { t } = useTranslation()
+  const formId = React.useId()
   const [collapsedArrayItems, setCollapsedArrayItems] = React.useState<Set<string>>(() => new Set())
   const v = value && typeof value === "object" && !Array.isArray(value) ? value : {}
   const emitChange = (next: any) => onChange(normalizeJsonModelValue(schema, next, rootValue))
@@ -276,7 +284,7 @@ const JsonModelForm: React.FC<{
       if (!field || !matchesCondition(field.visibleWhen, v, rootValue)) return null
       return (
         <div key={key} className={`min-w-0 ${spanClasses[node.span ?? 1] || ""}`}>
-          <JsonModelForm schema={{ ...schema, fields: [field] }} value={v} onChange={emitChange} path={path} foreignKeyLoaders={foreignKeyLoaders} layoutDisabled rootValue={rootValue} />
+          <JsonModelForm schema={{ ...schema, fields: [field] }} value={v} onChange={emitChange} path={path} foreignKeyLoaders={foreignKeyLoaders} layoutDisabled rootValue={rootValue} editing={editing} />
         </div>
       )
     }
@@ -304,6 +312,32 @@ const JsonModelForm: React.FC<{
         if (!matchesCondition(f.visibleWhen, v, rootValue)) return null
         const fieldPath = [...path, key]
         const cur = v[key]
+        if (f.writeOnly) {
+          const changeSecret = (next: string | null | undefined) => {
+            emitChange(setPathValue(v, [key], next))
+          }
+          const cleared = Boolean(editing && f.secretClearable && cur === null)
+          return (
+            <div key={key} className="space-y-2">
+              <Label htmlFor={`${formId}-${key}`}>{t(f.labelKey || key)}</Label>
+              <Input
+                id={`${formId}-${key}`}
+                type="password"
+                autoComplete="new-password"
+                value={cur ?? ""}
+                disabled={cleared}
+                placeholder={editing ? t("capabilities.keep_saved_password", "Leave blank to keep the saved password") : undefined}
+                onChange={(event) => changeSecret(event.target.value || undefined)}
+              />
+              {editing && f.secretClearable && (
+                <label className="flex items-center gap-2 text-sm">
+                  <input type="checkbox" checked={cleared} onChange={(event) => changeSecret(event.target.checked ? null : undefined)} />
+                  {t("capabilities.clear_password", "Clear saved password")}
+                </label>
+              )}
+            </div>
+          )
+        }
         if (f.kind === "bool") {
           return (
             <div key={key} className="flex items-center justify-between gap-4 rounded-md border p-3">
@@ -363,6 +397,7 @@ const JsonModelForm: React.FC<{
                 onChange={(nv) => emitChange(setPathValue(v, fieldPath.slice(path.length), nv))}
                 foreignKeyLoaders={foreignKeyLoaders}
                 rootValue={rootValue}
+                editing={editing}
               />
             </div>
           )
@@ -444,6 +479,7 @@ const JsonModelForm: React.FC<{
                             }}
                             foreignKeyLoaders={foreignKeyLoaders}
                             rootValue={rootValue}
+                            editing={editing}
                           />
                         )}
                       </div>
@@ -594,6 +630,11 @@ const JsonModelForm: React.FC<{
   )
 }
 
+const hasWriteOnlyFields = (schema: JsonModelSchema): boolean =>
+  schema.fields.some((field) => field.writeOnly
+    || (field.model && hasWriteOnlyFields(field.model))
+    || (field.item?.model && hasWriteOnlyFields(field.item.model)))
+
 export const JsonModelEditor: React.FC<{
   schema: JsonModelSchema
   value: any
@@ -601,15 +642,17 @@ export const JsonModelEditor: React.FC<{
   className?: string
   foreignKeyLoaders?: JsonForeignKeyLoaders
   rootValue?: Record<string, any>
-}> = ({ schema, value, onChange, className, foreignKeyLoaders, rootValue }) => {
+  editing?: boolean
+}> = ({ schema, value, onChange, className, foreignKeyLoaders, rootValue, editing }) => {
   const [mode, setMode] = React.useState<"ui" | "json">("ui")
   const objValue = value && typeof value === "object" && !Array.isArray(value) ? value : buildDefaultValue(schema, rootValue)
+  const allowRawMode = !hasWriteOnlyFields(schema)
 
   return (
     <div className={cn("space-y-3", className)}>
-      <EditorModeSwitch mode={mode} onChange={setMode} />
-      {mode === "ui" ? (
-        <JsonModelForm schema={schema} value={objValue} onChange={(next) => onChange(normalizeJsonModelValue(schema, next, rootValue))} foreignKeyLoaders={foreignKeyLoaders} rootValue={rootValue} />
+      {allowRawMode && <EditorModeSwitch mode={mode} onChange={setMode} />}
+      {!allowRawMode || mode === "ui" ? (
+        <JsonModelForm schema={schema} value={objValue} onChange={(next) => onChange(normalizeJsonModelValue(schema, next, rootValue))} foreignKeyLoaders={foreignKeyLoaders} rootValue={rootValue} editing={editing} />
       ) : (
       <JsonInput value={objValue} onChange={(next) => onChange(normalizeJsonModelValue(schema, next, rootValue))} jsonKind="object" />
       )}
@@ -636,7 +679,7 @@ export const JsonModelDetail: React.FC<{
     1: "", 2: "md:col-span-2", 3: "md:col-span-3", 4: "md:col-span-4",
   }
   const renderField = (field: JsonFieldSchema, key: string): React.ReactNode => {
-    if (!field.name || !matchesCondition(field.visibleWhen, data, rootValue)) return null
+    if (!field.name || field.writeOnly || !matchesCondition(field.visibleWhen, data, rootValue)) return null
     const fieldValue = data[field.name]
     let content: React.ReactNode
     if (field.kind === "bool") content = fieldValue ? t("common.yes", "Yes") : t("common.no", "No")

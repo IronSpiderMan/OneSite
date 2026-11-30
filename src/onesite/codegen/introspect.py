@@ -100,10 +100,19 @@ def get_model_fields(
     profiles = [entry for entry in capabilities if entry["credential"]]
     branches = [entry for entry in capabilities if "selector_field" in entry]
     selector_field = branches[0]["selector_field"] if branches else None
-    profile_fields = {name for entry in profiles for name in entry["fields"].values()}
+    profile_fields = {name.split(".", 1)[0] for entry in profiles for name in entry["fields"].values()}
+    shared_auth_fields = {
+        entry["fields"]["auth_type"] for entry in branches
+        if "auth_type" in entry["fields"] and entry["fields"]["auth_type"] in entry["shared_fields"]
+    }
     if selector_field:
         profile_fields.add(selector_field)
-    secret_fields = {entry["fields"][entry["credential"]] for entry in profiles}
+    secret_paths = {entry["fields"][entry["credential"]] for entry in profiles}
+    secret_fields = {path for path in secret_paths if "." not in path}
+    nested_secret_fields = {}
+    for path in sorted(secret_paths - secret_fields):
+        root, child = path.split(".", 1)
+        nested_secret_fields.setdefault(root, []).append(child)
     database_secrets = {entry["fields"]["password"] for entry in capabilities if entry["kind"] == "database"}
     standalone_database_secrets = {
         entry["fields"]["password"] for entry in capabilities
@@ -112,20 +121,20 @@ def get_model_fields(
     clearable_branch_secrets = {
         entry["fields"]["password"] for entry in branches if entry["kind"] != "database"
     }
-    clearable_secrets = (secret_fields - database_secrets) | (clearable_branch_secrets - standalone_database_secrets)
+    clearable_secrets = (secret_paths - database_secrets) | (clearable_branch_secrets - standalone_database_secrets)
     if capabilities:
         if (frontend_only or is_singleton or is_link_table or model_cls_name == "User"
                 or model_site_props.get("is_latest_table") or model_site_props.get("time_series_table")
                 or model_site_props.get("is_notification_table") or not model_site_props.get("standalone", True)):
             raise ValueError(f"{model_cls_name}.capabilities requires a regular model with a detail page")
         for key in ("label_field", "default_order_field"):
-            if model_site_props.get(key) in secret_fields:
+            if model_site_props.get(key) in secret_fields | nested_secret_fields.keys():
                 raise ValueError(f"{model_cls_name}.{key} cannot reference a capability password field")
         for key in ("import_key", "owner_field"):
             if model_site_props.get(key) in profile_fields:
                 raise ValueError(f"{model_cls_name}.{key} cannot reference a capability connection field")
         union_fields = model_site_props.get("union_key")
-        if isinstance(union_fields, list) and secret_fields.intersection(union_fields):
+        if isinstance(union_fields, list) and (secret_fields | nested_secret_fields.keys()).intersection(union_fields):
             raise ValueError(f"{model_cls_name}.union_key cannot include a capability password field")
     model_site_props["compiled_capabilities"] = capabilities
     model_translations = model_site_props.get("translations", {})
@@ -337,6 +346,8 @@ def get_model_fields(
         if is_capability_secret:
             site_props = {**site_props, "component": "password", "update_optional": True,
                           "is_search_field": False, "filter_default": None}
+        elif name in nested_secret_fields:
+            site_props = {**site_props, "is_search_field": False, "filter_default": None}
         raw_field_permissions = site_props.get("permissions", None)  # None = inherit from model
         create_optional = site_props.get("create_optional", False)
         update_optional = site_props.get("update_optional", False)
@@ -500,6 +511,10 @@ def get_model_fields(
             type_str = _inner.__name__
             json_py_imports.append(_inner.__name__)
             json_model_schema = _build_json_model_schema(_inner)
+            for child in json_model_schema["fields"]:
+                if child["name"] in nested_secret_fields.get(name, ()):
+                    child["writeOnly"] = True
+                    child["secretClearable"] = f"{name}.{child['name']}" in clearable_secrets
         else:
             # Check the specific datetime module types before the broad datetime
             # match: ``datetime.date`` and ``datetime.time`` both contain the
@@ -768,6 +783,7 @@ def get_model_fields(
                 capability_profile=name in profile_fields,
                 capability_secret=is_capability_secret,
                 capability_secret_clearable=name in clearable_secrets,
+                json_secret_fields=nested_secret_fields.get(name, []),
                 fk_info=fk_info,
                 allow_download=allow_download,
                 private_upload=private_upload,
@@ -781,7 +797,10 @@ def get_model_fields(
                 is_unique=is_unique,
                 is_local_storage=is_local_storage,
                 group=field_group,
-                importable=name not in profile_fields and bool(site_props.get("importable", True)),
+                importable=(
+                    bool(site_props.get("importable", True)) if name not in profile_fields
+                    else name in shared_auth_fields and site_props.get("importable") is True
+                ),
                 exportable=not is_capability_secret and bool(site_props.get("exportable", True)),
             )
         )
@@ -793,7 +812,9 @@ def get_model_fields(
         if selector is None:
             raise ValueError(f"{model_cls_name}.{selector_field}: the Universal selector must be a generated field")
         branch_roles = {role for entry in branches for roles in entry["permissions"].values() for role in roles}
-        branch_fields = {selector_field} | {name for entry in branches for name in entry["fields"].values()}
+        branch_fields = {selector_field} | {
+            name.split(".", 1)[0] for entry in branches for name in entry["fields"].values()
+        }
         editable_roles = {
             role for name in branch_fields if name in fields_by_name
             for role, grants in (fields_by_name[name].role_permissions or {}).items() if "u" in grants

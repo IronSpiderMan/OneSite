@@ -30,11 +30,16 @@ def snapshot_model(target: Any) -> dict[str, Any]:
 
     model = type(target)
     excluded = CAPABILITY_SECRET_FIELDS.get((model.__module__, model.__name__), ())
-    return {
+    values = {
         column.key: deepcopy(getattr(target, column.key))
         for column in inspect_model(model).column_attrs
         if column.key not in excluded
     }
+    if any("." in path for path in excluded):
+        from app.core.capability_profiles import redact_profile_secrets
+
+        return redact_profile_secrets(values, excluded)
+    return values
 
 
 async def _invoke_named_hook(hook: Any, label: str, values: dict[str, Any]) -> None:

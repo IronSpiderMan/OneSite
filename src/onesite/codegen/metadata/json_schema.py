@@ -48,14 +48,22 @@ def _json_field_kind_from_annotation(annotation: Any) -> str:
 
 
 def _normalize_json_condition(
-    value: Any, *, model_name: str, field_name: str, rule_name: str
-) -> Dict[str, List[Any]] | None:
+    value: Any, *, model_name: str, field_name: str, rule_name: str, allow_any: bool = False
+) -> Dict[str, List[Any]] | List[Dict[str, List[Any]]] | None:
     """Validate and normalize a JSON child-field condition declaration."""
     if value is None:
         return None
+    if allow_any and isinstance(value, list) and value and all(isinstance(item, dict) for item in value):
+        return [
+            _normalize_json_condition(
+                item, model_name=model_name, field_name=field_name, rule_name=rule_name
+            )
+            for item in value
+        ]
     if not isinstance(value, dict) or not value:
+        expected = "a non-empty object or a list of non-empty objects" if allow_any else "a non-empty object"
         raise ValueError(
-            f"{model_name}.{field_name} site_props.{rule_name} must be a non-empty object"
+            f"{model_name}.{field_name} site_props.{rule_name} must be {expected}"
         )
     normalized: Dict[str, List[Any]] = {}
     for controller, expected in value.items():
@@ -223,12 +231,14 @@ def _build_json_model_schema(
             model_name=model.__name__,
             field_name=fname,
             rule_name="visible_when",
+            allow_any=True,
         )
         required_when = _normalize_json_condition(
             site_props.get("required_when"),
             model_name=model.__name__,
             field_name=fname,
             rule_name="required_when",
+            allow_any=True,
         )
         if visible_when is not None:
             field_schema["visibleWhen"] = visible_when
@@ -293,9 +303,12 @@ def _json_schema_root_controllers(schema: Dict[str, Any] | None) -> Set[str]:
         return controllers
     for field in schema.get("fields", []):
         for rule_name in ("visibleWhen", "requiredWhen"):
-            for controller in (field.get(rule_name) or {}):
-                if controller.startswith("$root."):
-                    controllers.add(controller[6:].split(".", 1)[0])
+            condition = field.get(rule_name) or {}
+            clauses = condition if isinstance(condition, list) else [condition]
+            for clause in clauses:
+                for controller in clause:
+                    if controller.startswith("$root."):
+                        controllers.add(controller[6:].split(".", 1)[0])
         controllers.update(_json_schema_root_controllers(field.get("model")))
         item = field.get("item")
         if isinstance(item, dict):

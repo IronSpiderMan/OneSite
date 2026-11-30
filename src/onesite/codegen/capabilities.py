@@ -4,8 +4,8 @@ from dataclasses import dataclass, field
 from enum import Enum
 from pathlib import Path
 
-from pydantic import TypeAdapter, ValidationError
-from sqlalchemy import inspect
+from pydantic import BaseModel, TypeAdapter, ValidationError
+from sqlalchemy import JSON, inspect
 from sqlalchemy.orm import ColumnProperty
 
 from ..config import CapabilityKind, ModelCapabilityConfig, UniversalCapabilityConfig
@@ -73,6 +73,19 @@ def _is_string_enum(annotation):
     return isinstance(annotation, type) and issubclass(annotation, str) and issubclass(annotation, Enum)
 
 
+def _connection_field(model, mapper, name, path):
+    root, _, child = name.partition(".")
+    model_field, column = _model_column(model, mapper, root, path)
+    if name == root:
+        return model_field, column
+    annotation, _ = _unwrap_optional(model_field.annotation)
+    if isinstance(column.type, JSON) and isinstance(annotation, type) and issubclass(annotation, BaseModel):
+        child_field = annotation.model_fields.get(child)
+        if child_field is not None:
+            return child_field, column
+    raise ValueError(f"{path}: {name!r} must reference a declared field of a typed JSON object")
+
+
 def _compile_adapter(model, mapper, config, path, *, conditional=False):
     spec = CAPABILITIES[config.kind]
     unknown_fields = config.field_map.keys() - (spec.fields.keys() | spec.optional_fields.keys())
@@ -88,7 +101,13 @@ def _compile_adapter(model, mapper, config, path, *, conditional=False):
         if semantic in spec.optional_fields and semantic not in config.field_map and name not in model.model_fields:
             continue
         location = f"{path}.{semantic}"
-        model_field, column = _model_column(model, mapper, name, location)
+        nested = "." in name
+        if nested and (
+            config.kind not in {CapabilityKind.MQTT_BROKER, CapabilityKind.OPCUA_SERVER}
+            or semantic not in {"username", "password"}
+        ):
+            raise ValueError(f"{location}: only MQTT and OPC UA credentials can reference a JSON field")
+        model_field, column = _connection_field(model, mapper, name, location)
         annotation, optional = _unwrap_optional(model_field.annotation)
         if expected is Enum:
             if not _is_string_enum(annotation):
@@ -104,10 +123,12 @@ def _compile_adapter(model, mapper, config, path, *, conditional=False):
         if not conditional and semantic in spec.fields and semantic not in spec.nullable_fields and optional:
             raise ValueError(f"{location}: {name!r} must be non-nullable")
         if semantic == spec.credential:
+            if nested and (not optional or model_field.is_required()):
+                raise ValueError(f"{location}: a JSON password must be optional with a blank default")
             if ((not model_field.is_required() and model_field.default not in (None, ""))
-                    or model_field.default_factory or column.server_default is not None):
+                    or model_field.default_factory or (not nested and column.server_default is not None)):
                 raise ValueError(f"{location}: use a blank default or supply the value when creating the record")
-            if column.unique:
+            if not nested and column.unique:
                 raise ValueError(f"{location}: a capability password cannot be unique")
         if name in mapping.values():
             raise ValueError(f"{path}.field_map maps multiple fields to {name!r}")
@@ -224,9 +245,10 @@ def _validate_universal_columns(model, mapper, compiled, branches, path, *, cove
     if covers_all_values:
         always_active.update(set.intersection(*branch_fields))
     for name in sorted(mapped_fields - always_active):
-        model_field, column = _model_column(model, mapper, name, path)
+        model_field, column = _connection_field(model, mapper, name, path)
         _, optional = _unwrap_optional(model_field.annotation)
-        if model_field.is_required() or (model_field.default is None and not (optional and column.nullable)):
+        nullable = optional and ("." in name or column.nullable)
+        if model_field.is_required() or (model_field.default is None and not nullable):
             raise ValueError(f"{path}: branch-specific field {name!r} needs a default or a nullable type with default None")
 
 

@@ -13,6 +13,18 @@
 {% endfor %}
 {% endif %}
     }
+{% if access_kind == 'read' %}
+{% set nested_secret_fields = model.fields | selectattr('json_secret_fields') | list %}
+{% if nested_secret_fields %}
+    __read_secret_fields__ = {
+{% for field in nested_secret_fields %}
+{% for path in field.json_secret_fields %}
+        {{ (field.name ~ '.' ~ path) | tojson }},
+{% endfor %}
+{% endfor %}
+    }
+{% endif %}
+{% endif %}
 {% if access_kind == 'write' %}
     __owner_field__ = {{ (model.owner_field or '') | tojson }}
 {% endif %}

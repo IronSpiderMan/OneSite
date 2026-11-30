@@ -2,7 +2,7 @@ import { ImageViewer } from '../../components/ui/image-viewer';
 {% macro inline_json(field, record) -%}
 <JsonPreview inline value={ {{ record }}.{{ field.name }} } schema={ {{ (field.json_model_schema or field.json_item_schema) | default(none) | tojson }} } />
 {%- endmacro %}
-{% macro detail_enum(field, module_name, record) -%}
+{% macro detail_enum(field, module_name, record, selector_field=none) -%}
 {% set value = record ~ '.' ~ field.name %}
 {% if field.is_multi_select %}
 <div className="flex flex-wrap gap-1">
@@ -15,7 +15,7 @@ import { ImageViewer } from '../../components/ui/image-viewer';
 {% else %}
 { {{- value }} != null ? (
     <Badge variant="default" className="px-2.5 py-0.5 text-xs font-medium shadow-sm whitespace-nowrap">
-        {t(`models.{{ module_name }}.enums.{{ field.name }}.${ {{- value -}} }`, { defaultValue: String({{ value }}) })}
+        {% if selector_field %}{capabilityEnumLabel('{{ field.name }}', {{ record }}.{{ selector_field }}, {{ value }})}{% else %}{t(`models.{{ module_name }}.enums.{{ field.name }}.${ {{- value -}} }`, { defaultValue: String({{ value }}) })}{% endif %}
     </Badge>
 ) : '-'}
 {% endif %}
@@ -215,7 +215,7 @@ hasFieldPerm('{{ field.name }}', 'r'){% if field.name == model.owner_field %} &&
             {currentItem.{{ field.name }} ? 'Yes' : 'No'}
         </Badge>
         {% elif field.is_enum %}
-        {{ detail_enum(field, model.module_name, 'currentItem') }}
+        {{ detail_enum(field, model.module_name, 'currentItem', universal_capabilities[0].selector_field if universal_capabilities else none) }}
         {% elif field.ui_type == 'image' %}
         {currentItem.{{ field.name }} ? (
             <div className="relative aspect-video w-full max-w-sm overflow-hidden rounded-lg border bg-muted">
@@ -425,11 +425,11 @@ hasFieldPerm('{{ field.name }}', 'u'){% if field.name == model.owner_field %} &&
         {% if model.module_name == "user" and model.name == "User" and field.name == "role" %}
         const filteredValues = userRole === 'developer' ? {{ field.enum_values | tojson }} : ({{ field.enum_values | tojson }} as string[]).filter(v => v !== 'developer');
         {% else %}
-        const filteredValues = {{ field.enum_values | tojson }};
+        const filteredValues = {% if universal_capabilities %}capabilityEnumOptions('{{ field.name }}', editRootValue[capabilitySelectorField], {{ field.enum_values | tojson }}){% else %}{{ field.enum_values | tojson }}{% endif %};
         {% endif %}
-        return <Select {% if universal_capabilities and field.name == universal_capabilities[0].selector_field %}onValueChange={next => { if (next !== value) clearCapabilityPasswordDraft(setEditValue); onChange(next); }}{% else %}onValueChange={onChange}{% endif %} {% if universal_capabilities %}value={value ?? ''}{% else %}defaultValue={value}{% endif %}>
+        return <Select {% if universal_capabilities and field.name == universal_capabilities[0].selector_field %}onValueChange={next => { if (next !== value) clearCapabilityPasswordDraft(setEditValue{% if model.fields | selectattr('json_secret_fields') | list %}, editRootValue{% endif %}); onChange(next); }}{% else %}onValueChange={onChange}{% endif %} {% if universal_capabilities %}value={capabilityEnumValue('{{ field.name }}', editRootValue[capabilitySelectorField], value) ?? ''}{% else %}defaultValue={value}{% endif %}>
             <SelectTrigger><SelectValue placeholder={`${t('common.select')} ${t('{{ field.label_key }}')}`} /></SelectTrigger>
-            <SelectContent>{filteredValues.map((enumVal: string) => <SelectItem key={enumVal} value={enumVal}>{t(`models.{{ model.module_name }}.enums.{{ field.name }}.${enumVal}`, enumVal)}</SelectItem>)}</SelectContent>
+            <SelectContent>{filteredValues.map((enumVal: string) => <SelectItem key={enumVal} value={enumVal}>{% if universal_capabilities %}{capabilityEnumLabel('{{ field.name }}', editRootValue[capabilitySelectorField], enumVal)}{% else %}{t(`models.{{ model.module_name }}.enums.{{ field.name }}.${enumVal}`, enumVal)}{% endif %}</SelectItem>)}</SelectContent>
         </Select>;
     }} />
     {% elif field.ui_type == 'time' %}
@@ -448,7 +448,7 @@ hasFieldPerm('{{ field.name }}', 'u'){% if field.name == model.owner_field %} &&
         } }
         render={({ field: { onChange, value } }) => (
         {% if field.json_model_schema %}
-        <JsonModelEditor schema={ {{ field.json_model_schema | tojson }} } value={value} onChange={onChange} rootValue={editRootValue} />
+        <JsonModelEditor schema={ {{ field.json_model_schema | tojson }} } value={value} onChange={onChange} rootValue={editRootValue} editing />
         {% elif field.json_item_schema and field.get('type', '').startswith('Dict[str,') %}
         <JsonModelTableEditor collectionKind="dict" itemSchema={ {{ field.json_item_schema | tojson }} } value={value} onChange={onChange} rootValue={editRootValue}{% if field.json_fixed_keys %} fixedKeys={ {{ field.json_fixed_keys | tojson }} }{% endif %}{% if field.json_lock_keys %} lockKeys{% endif %}{% if model.definition_binding_meta and field.name == model.definition_binding_meta.config_field %} canAdd={ {{ 'true' if model.definition_binding_meta.key_policy == 'free' else 'false' }} } canRemove={ {{ 'false' if model.definition_binding_meta.key_policy == 'definition' else 'true' }} }{% endif %} />
         {% elif field.json_item_kind %}
@@ -1365,6 +1365,9 @@ const {{ model.name }}DetailPage: React.FC = () => {
             case '{{ field.name }}':
                 {% if universal_capabilities %}
                 if (hasFieldPerm(capabilitySelectorField, 'r') && !capabilityFieldVisible('{{ field.name }}', currentItem?.{{ universal_capabilities[0].selector_field }})) return null;
+                {% endif %}
+                {% if field.visible_when %}
+                if (!({% for controller, values in field.visible_when.items() %}{{ '' if loop.first else ' && ' }}({{ values | tojson }} as unknown[]).includes(Reflect.get(currentItem, {{ controller | tojson }})){% endfor %})) return null;
                 {% endif %}
                 return ({{ detail_read_field(field) }});
             {% endif %}

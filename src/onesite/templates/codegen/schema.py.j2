@@ -35,20 +35,29 @@ def _json_condition_value(value: dict[str, Any], root: dict[str, Any], controlle
 
 
 def _matches_json_condition(
-    value: dict[str, Any], root: dict[str, Any], conditions: dict[str, list[Any]] | None
+    value: dict[str, Any],
+    root: dict[str, Any],
+    conditions: dict[str, list[Any]] | list[dict[str, list[Any]]] | None,
 ) -> Optional[bool]:
     if not conditions:
         return True
+    if isinstance(conditions, list):
+        matches = [_matches_json_condition(value, root, clause) for clause in conditions]
+        if True in matches:
+            return True
+        return None if None in matches else False
+    complete = True
     for controller, expected_values in conditions.items():
         actual = _json_condition_value(value, root, controller)
         # Partial update schemas may not include the root controller.  In that
         # case the condition is unknown, so do not clear or require child data.
         if actual is _CONDITION_MISSING:
-            return None
+            complete = False
+            continue
         actual = getattr(actual, "value", actual)
         if actual not in expected_values and str(actual) not in {str(item) for item in expected_values}:
             return False
-    return True
+    return True if complete else None
 
 
 def _json_value_is_missing(value: Any) -> bool:

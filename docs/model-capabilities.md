@@ -25,6 +25,8 @@ class Gateway(SQLModel, table=True):
 
 `field_map` 的键是能力规定的字段名，值是模型实际的字段名。省略的项按同名映射。也可以使用字典配置，例如 `__onesite__ = {"capabilities": [{"kind": "mqtt_broker"}]}`。
 
+MQTT 和 OPC UA 的 `username` 和 `password` 也可以映射到具名 JSON 对象的一级子字段，例如 `field_map={"username": "auth_config.username", "password": "auth_config.password"}`。父字段须为以 Pydantic 模型声明结构的 JSON 列，嵌套密码沿用能力密码的加密和只写规则。
+
 | `CapabilityKind` | 必需字段 | 操作 |
 | --- | --- | --- |
 | `OPCUA_SERVER` | `endpoint: str`，`username` 和 `password` 为 `str` 或 `str \| None` | `browse` 在详情页展开 OPC UA 地址空间 |
