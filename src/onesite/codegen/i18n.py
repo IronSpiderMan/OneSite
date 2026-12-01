@@ -488,6 +488,7 @@ def generate_locale_files(
             "keep_saved_secret": "Leave blank to keep the saved key",
             "custom_title": "Personal Settings",
             "save_custom": "Save Personal Settings",
+            "groups": {"default": "Default"},
         },
         "profile": {
             "basic": "Basic Info",
@@ -969,6 +970,7 @@ def generate_locale_files(
             "keep_saved_secret": "留空保留已保存的密钥",
             "custom_title": "个性化配置",
             "save_custom": "保存个性化配置",
+            "groups": {"default": "默认"},
         },
         "profile": {
             "basic": "基础信息",
@@ -1123,11 +1125,18 @@ def generate_locale_files(
         groups = site_props.get("groups", [])
         for g in groups:
             group_key = g.get("key")
-            if group_key:
-                label_en = g.get("en", group_key)
-                label_zh = g.get("zh", g.get("en", group_key))
-                set_by_path(en_translations, f"settings.groups.{group_key}", label_en)
-                set_by_path(zh_translations, f"settings.groups.{group_key}", label_zh)
+            if not group_key:
+                continue
+            fallback_en = fallback_zh = group_key
+            if group_key == "default":
+                if model_name != "system_config" or model["name"] != "SystemConfig":
+                    continue
+                fallback_en = en_translations["settings"]["groups"][group_key]
+                fallback_zh = zh_translations["settings"]["groups"][group_key]
+            label_en = g.get("en", fallback_en)
+            label_zh = g.get("zh", g.get("en", fallback_zh))
+            set_by_path(en_translations, f"settings.groups.{group_key}", label_en)
+            set_by_path(zh_translations, f"settings.groups.{group_key}", label_zh)
 
         # Build field label lookup for filter i18n
         field_label_lookup: dict[str, tuple[str, str]] = {}
