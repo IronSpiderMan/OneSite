@@ -917,6 +917,7 @@ def _resolve_import_export_config(
             if direction == "export":
                 model["export_reverse_fks"] = resolved_reverse_fks
                 model["export_selected_rows"] = custom and config.get("selected_rows") is True
+                model["export_preserve_filename"] = custom and config.get("preserve_filename") is True
 
 
 def _resolve_inline_io(relation: dict, child: ModelDefinition) -> None:

@@ -434,6 +434,8 @@ class ImportExportConfig(_ConfigModel):
     custom: bool = False
     # Pass checked row IDs as filters["ids"] to a custom export hook.
     selected_rows: bool = False
+    # Use the custom export hook's basename, which must be unique per export.
+    preserve_filename: bool = False
     fields: list[str] | None = None
     foreign_keys: dict[str, str] = Field(default_factory=dict)
     reverse_foreign_keys: dict[str, str] = Field(default_factory=dict)

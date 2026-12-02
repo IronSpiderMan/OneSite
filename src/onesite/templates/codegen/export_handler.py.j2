@@ -7,6 +7,9 @@ import logging
 import shutil
 {% endif %}
 from pathlib import Path
+{% if model.export_preserve_filename %}
+from urllib.parse import quote
+{% endif %}
 
 {% if model.custom_exportable %}
 from app.core.config import settings
@@ -102,7 +105,11 @@ async def handle_export_{{ model.module_name }}(payload: dict) -> None:
 
         export_dir = Path(settings.UPLOAD_DIR) / "exports"
         export_dir.mkdir(parents=True, exist_ok=True)
+        {% if model.export_preserve_filename %}
+        filename = filepath.name
+        {% else %}
         filename = f"{{ model.module_name }}_export_{task_id}_{filepath.name}"
+        {% endif %}
         destination = export_dir / filename
         if filepath.resolve() != destination.resolve():
             shutil.copy2(filepath, destination)
@@ -127,7 +134,11 @@ async def handle_export_{{ model.module_name }}(payload: dict) -> None:
         filename = Path(filepath).name
         {% endif %}
 
+        {% if model.export_preserve_filename %}
+        download_url = f"/uploads/exports/{quote(filename, safe='')}"
+        {% else %}
         download_url = f"/uploads/exports/{filename}"
+        {% endif %}
         await mark_succeeded(
             task_id,
             message="completed",
